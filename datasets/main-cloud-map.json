@@ -1,0 +1,1 @@
+{"id":"main-cloud-map","resource":"13259","eventId":4301,"format":"R11G11B10_FLOAT","flip":false,"arraySize":1,"planes":[{"mip":0,"layer":0,"w":256,"h":256,"d":1,"format":"R11G11B10_FLOAT","slices":[[{"x":0,"y":0,"w":256,"h":256,"url":"data/0cc02a86f5b461afacfb2418096f94e0.txb"}]]}]}

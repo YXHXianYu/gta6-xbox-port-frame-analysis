@@ -1,0 +1,1 @@
+{"id":"main-lens-flares","resource":"13647","eventId":4381,"format":"R11G11B10_FLOAT","flip":false,"arraySize":1,"planes":[{"mip":0,"layer":0,"w":640,"h":360,"d":1,"format":"R11G11B10_FLOAT","slices":[[{"x":0,"y":0,"w":512,"h":360,"url":"data/bcb0603a2921f5a7f7eb585617a22338.txb"},{"x":512,"y":0,"w":128,"h":360,"url":"data/56c2b33052c48e46e45d3413244e37c7.txb"}]]}]}

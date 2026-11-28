@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f7f7f3">
+<title>Behind the Frame : GTA 6 (Xbox Series X / RAGE 9) 渲染管线深度帧分析</title>
+<meta name="description" content="沿着真实采集的 D3D12 指令流、6,002 次原生 SM 6.6 渲染调用、DXIL 反汇编与 47 组逐像素可检视 GPU 中间缓冲，深度拆解 GTA 6 (RAGE 9) 从帧首模拟到 4K 呈现的完整渲染管线。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23202425'/%3E%3Ctext x='32' y='44' font-family='sans-serif' font-size='30' font-weight='800' fill='%23f2cc49' text-anchor='middle'%3EVI%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<script defer src="vendor/katex/katex.min.js"></script>
+<script type="module" src="article.js"></script>
+</head>
+<body>
+<a class="skip" href="#article">跳至正文</a>
+<header class="masthead">
+  <a class="wordmark" href="#"><i></i> BEHIND THE FRAME <span>/ GTA 6 · RAGE 9</span></a>
+  <div class="header-right">
+    <a class="graph-shortcut" href="#caveats">差异声明</a>
+    <a class="graph-shortcut" href="#framegraph">FrameGraph ↗</a>
+    <span>XSX PORT · D3D12 · 2560×1440 → 4K</span>
+    <button id="toc-toggle" aria-expanded="false" aria-controls="toc">目录 <b>☰</b></button>
+  </div>
+  <div id="reading-progress"></div>
+</header>
+
+<div class="reading-layout">
+<aside id="toc">
+  <div class="toc-title">IN THIS FRAME <span>目录</span></div>
+  <nav aria-label="文章目录"><a class="nav-l2" href="#caveats">重要声明｜与原生 Xbox 实机的五大差异</a><a class="nav-l2" href="#framegraph">FrameGraph｜这一帧的 16 阶段管线</a><a class="nav-l2" href="#configs">Configs｜主帧与过场辅帧实测配置</a><a class="nav-l2" href="#arch-overview">Architecture｜D3D12.X、Mesh Shader 与 Bindless</a><a class="nav-l2" href="#frame-walk">Frame｜从帧首到 4K 呈现逐 Pass 拆解</a><a class="nav-l3" href="#stage-01">1. Z-Prepass、GPU 裁剪与 Hi-Z</a><a class="nav-l3" href="#stage-02">2. 双层海洋模拟（FFT + Shallow PDE）</a><a class="nav-l3" href="#stage-03">3. 大气 LUT、云图、计算图与发丝模拟</a><a class="nav-l3" href="#stage-04">4. 主 G-Buffer（Mesh Shader 与五附件）</a><a class="nav-l4" href="#stage-04-mrt">4.1 五附件通道拆解与近景特写对比</a><a class="nav-l3" href="#stage-05">5. 地形虚拟纹理（Virtual Texture）</a><a class="nav-l3" href="#stage-06">6. 发丝与投射贴花 V-Buffer 解析</a><a class="nav-l3" href="#stage-07">7. 级联阴影图集与过场动态升格</a><a class="nav-l3" href="#stage-08">8. 水面微几何与 64 变体 Tile 风化</a><a class="nav-l3" href="#stage-09">9. 阴影掩码、混合 GI 与 BentCones</a><a class="nav-l3" href="#stage-10">10. 三管线镜面反射（SSR + HWRT）</a><a class="nav-l3" href="#stage-11">11. 160+ 特化材质延迟 PBR 与皮肤 SSS</a><a class="nav-l3" href="#stage-12">12. 水面解析、水下体积与延迟合成</a><a class="nav-l3" href="#stage-13">13. 32 类分桶体积云与前向透明折射</a><a class="nav-l3" href="#stage-14">14. TAA2、自动对焦景深与地平线热浪</a><a class="nav-l3" href="#stage-15">15. 运动模糊、曝光、Bloom、炫光与调色</a><a class="nav-l3" href="#stage-16">16. 5-Tap 空间升采样、3D 小地图与 4K HUD</a><a class="nav-l2" href="#life-of-frame">Life of a Frame｜整帧资源生命周期</a><a class="nav-l2" href="#observations">Engine Observations｜RAGE 9 五大核心架构特征</a><a class="nav-l2" href="#methodology">Methodology｜数据采集与着色器还原方法</a></nav>
+</aside>
+
+<main id="article" tabindex="-1">
+<h1 id="top">Behind the Frame : GTA 6｜RAGE 9 渲染管线深度截帧拆解</h1>
+
+<figure class="texture-figure"><button aria-label="打开纹理预览: 主分析帧最终呈现画面（Frame 16292） · 3840×2160 · R8G8B8A8_UNORM" class="figure-open" data-figure="f000" style="aspect-ratio:1600/900"><img alt="主分析帧最终呈现画面（Frame 16292） · 3840×2160 · R8G8B8A8_UNORM" decoding="async" height="900" loading="eager" src="img/f000.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>主分析帧最终呈现画面（Frame 16292） · 3840×2160 · R8G8B8A8_UNORM</figcaption></figure>
+
+<p>本文沿着两帧真实可回放、逐指令拦截提取的 <strong>Grand Theft Auto VI（Xbox Series X v1.0.2.1，通过 VIctory-NVIDIA 兼容层运行于 D3D12）</strong> 帧数据，结合自定义 D3D12 回读探针、<code>shaders.rpf</code>（<code>SGD5</code> 容器）符号逆向映射（86.47%–87.30% 原生 Rockstar 着色器名称精准还原）与 <code>dxc.exe</code> DXIL 反汇编，从第一条计算着色器到最终 <code>3840×2160</code> SwapChain 呈现，完整拆解 RAGE 9 引擎的几何提交、物理海洋、混合全局光照、三管线镜面反射、160+ 材质延迟着色、32 类分桶体积云与原版 TAA2 超分管线。</p>
+<p>文中每一张配图均可<strong>点击打开交互式 GPU 纹理查看器</strong>（支持 Brotli 无损解码原始浮点/整型缓冲、切换 R/G/B/A 通道、调节 HDR ±16 EV 曝光、Log 深度拉伸以及悬停/点击固定逐像素读数）。</p>
+
+<!-- ==================== CAVEATS / 叠甲章节 ==================== -->
+<section class="caveat-box" aria-labelledby="caveats">
+  <span class="caveat-eyebrow">IMPORTANT DISCLAIMER · 阅读前必读叠甲说明</span>
+  <h2 id="caveats">重要声明｜本次截帧环境与原生 Xbox Series X 实机的五大核心差异</h2>
+  <p>在阅读任何画面、统计数据或着色器细节之前，必须明确指出：<strong>本报告基于 PC 兼容层转译回放的截帧数据，与未来零售版或原生 Xbox Series X 实机运行存在若干确定且显著的差异</strong>。我们在分析中已尽可能从指令级剥离兼容层干扰，但以下五项客观差异始终存在：</p>
+
+  <div class="caveat-meta">
+    <div class="caveat-chip"><b>运行版本与兼容层</b>Xbox Series X Build v1.0.2.1<br><code>VIctory-NVIDIA</code> D3D12.X → D3D12</div>
+    <div class="caveat-chip"><b>硬件与截帧工具</b>NVIDIA GeForce RTX 5080 (610.88)<br>Nsight Graphics 2026.1.0 + 自研探针</div>
+    <div class="caveat-chip"><b>核心启动开关</b>原生 4K 输出 · 原版 Renderer 6 超分<br>无 DLSS / 无 Streamline / 无帧生成</div>
+    <div class="caveat-chip"><b>还原与关闭项</b>恢复热浪 / 贴花整理 / 水面光照 Pass<br>关闭 BVH 构建与兼容层假环境光估算</div>
+  </div>
+
+  <ol class="caveat-list">
+    <li><strong>硬件光线追踪 BVH 未开启（<code>VICTORY_BVH_BUILDER=0</code>），暗部与间接光明显偏暗：</strong>本次截帧未启用动态 BVH 构建，同时显式关闭了兼容层注入的“假环境光估算（Fake Ambient）”，以保证着色器与管线结构尽量贴近引擎原生状态。其直接后果是：虽然 <code>ScreenProbes</code>、<code>IrradianceCache</code>、远景光追阴影及三套反射管线的 BVH 求交调度全部照常执行，但光线在求交阶段均触发未命中（进入 <code>CS_ScreenProbe_RayMiss</code> / <code>CS_RayMiss</code> → 天空探针回退），导致船舱背光处、角色阴影面与部分水体反射显著偏暗。<strong>这绝不代表 Xbox Series X 实机开启完整 RTGI / RT 反射后的最终画质</strong>，反而恰好帮我们把“屏幕空间 SSR 命中”与“HWRT 补全职责”一刀切开。</li>
+    <li><strong>帧内包含兼容层额外注入的同步与重哈希 Pass（已精确剥离统计）：</strong>Xbox Series X 采用 CPU/GPU 统一内存（UMA），而 PC 平台显存与系统内存分离。<code>VIctory-NVIDIA</code> 在渲染提交之间额外插入了显存重哈希比对（SM 5.1 <code>CS:30fd5d50</code>）、缓冲区散射同步（<code>CS:92a7cbc2</code>）、Indirect 参数越界 Clamp（<code>CS:14961d9e</code>）、计算队列唤醒（<code>CS:6a40be6b</code>）及 1 次叠层绘制——主帧共 <strong>855 次</strong>、辅帧共 <strong>921 次</strong>。全站所有渲染阶段拆解均已通过着色器模型（GTA 6 原生全部为 SM 6.6，兼容层全部为 SM 5.1）将两部分彻底分离。</li>
+    <li><strong>着色器指令集与 Wave 宽度差异：</strong>主机原生 RDNA2 Wave64 机器码在运行时被转译为 DXIL SM 6.6，并在 RTX 5080 上以 Wave32 执行（<code>host_settings=[32, 999999, 0, 0]</code>）。转译后的字节码丢失了原版调试符号，我们通过离线解包 <code>shaders.rpf</code> 中的 26,503 个 <code>SGD5</code> 容器并与 <code>victory-home/cache/shaders</code> 哈希精确匹配，还原了主帧 <strong>86.47%（1,655/1,914）</strong> 与辅帧 <strong>87.30%（1,794/2,055）</strong> 的 Rockstar 原生着色器名称；极少数未命中项仍保留哈希标注，绝不猜测。</li>
+    <li><strong>GPU 硬件耗时不可等同主机真实性能：</strong>本报告中记录的 <code>23.03 ms</code>（含原生工作的 33 次 Direct 提交 <code>22.84 ms</code>）是在 RTX 5080 + 兼容层 + 关闭光追加速结构条件下的硬件 Timestamp 实测值。它受驱动转译效率、显存拷贝与无 BVH 空跑影响，<strong>仅可用于观察各阶段之间的相对权重比例，不可作为 Xbox Series X 主机帧率或耗时的直接依据</strong>。</li>
+    <li><strong>截帧素材筛选与静态单帧局限：</strong>原计划分析的另外两份超 4.6 GB 截帧（<code>01_21_42</code> 5.12 GB 与 <code>01_09_49</code> 4.66 GB）在 Nsight Graphics 2026.1.0 回放初始化阶段触发内部对象查找崩溃（<code>FATAL INITIALIZATION ERROR: failed to lookup object from uid: 1239</code>），无法安全提取任何真实 GPU 资源。因此本报告坚持“零编造”原则，选用完全健康（<code>ExitCode=0</code>）的 <strong>主帧 <code>00_46_59</code>（Frame 16292，白天莱奥尼达群岛海上快艇 + 体积云 + 跨海大桥 + 4K HUD）</strong> 为主线，并引入同样 100% 健康的 <strong>过场辅帧 <code>00_39_24</code>（Frame 12380，近景人物皮肤/发丝/墨镜/啤酒瓶折射 + 4×2K CSM + 地形 VT）</strong> 进行跨场景架构对照。此外，单帧静态分析无法观测动态分辨率升降曲线、多帧流式换页或实机夜景多局部光负载；部分 Tile 化缓冲（如 <code>ScreenProbes</code> 与水下体积）在未覆盖的天空区可见瞬态堆（Placed Heap）别名残留，这是引擎正常显存复用机制而非画质错误。</li>
+  </ol>
+</section>
+
+<!-- ==================== INTERACTIVE FRAMEGRAPH ==================== -->
+<section aria-labelledby="framegraph" class="framegraph">
+  <div class="fg-heading">
+    <h2 id="framegraph">FrameGraph<span>这一帧的 16 阶段管线</span></h2>
+    <div class="fg-legend"><span><i></i>执行顺序</span><span><i class="resource"></i>关键资源输入</span></div>
+  </div>
+  <div aria-label="帧管线图" class="framegraph-scroll" tabindex="0">
+    <div class="framegraph-canvas">
+      <svg aria-hidden="true" class="fg-edges"></svg>
+      <div class="fg-columns"><div class="fg-column"><div class="fg-column-title"><span>01 / PREPARE</span><b>准备与模拟</b></div><a aria-label="1. Z-Prepass、GPU 裁剪与 Hi-Z 金字塔 [Graphics / Compute]" class="fg-node" data-stage="1" href="#stage-01"><span class="fg-number">01</span><strong>Z-Prepass · Hi-Z</strong><span class="fg-sub">Depth · Skinning · Cull</span></a><a aria-label="2. 双层物理海洋模拟：深海 FFT 与浅水 PDE [Compute / Graphics]" class="fg-node" data-stage="2" href="#stage-02"><span class="fg-number">02</span><strong>双层海洋模拟</strong><span class="fg-sub">FFT Ocean + Shallow PDE</span></a><a aria-label="3. 大气查找表、云密度场、角色计算图与发丝物理 [Compute]" class="fg-node" data-stage="3" href="#stage-03"><span class="fg-number">03</span><strong>大气 · 云图 · 发丝</strong><span class="fg-sub">Sky LUT · ComputeGraph · SMH</span></a></div><div class="fg-column"><div class="fg-column-title"><span>02 / GEOMETRY</span><b>几何与阴影</b></div><a aria-label="4. 主延迟 G-Buffer：Mesh Shader 与五附件布局 [Graphics]" class="fg-node" data-stage="4" href="#stage-04"><span class="fg-number">04</span><strong>主 G-Buffer</strong><span class="fg-sub">Mesh Shader · 4 MRT + MV</span></a><a aria-label="5. 地形虚拟纹理（Virtual Texture）缓存与反馈 [G-Buffer 内]" class="fg-node fg-nested" data-stage="5" href="#stage-05"><span class="fg-number">05</span><strong>地形虚拟纹理</strong><span class="fg-sub">1320² Physical Page Cache</span></a><a aria-label="6. 发丝与投射贴花 V-Buffer 延迟解析 [Graphics / Compute]" class="fg-node" data-stage="6" href="#stage-06"><span class="fg-number">06</span><strong>发丝 · 贴花 V-Buffer</strong><span class="fg-sub">HairStrand &amp; Decal Resolve</span></a><a aria-label="7. 级联阴影图集（CSM）与过场动态升格 [Graphics]" class="fg-node" data-stage="7" href="#stage-07"><span class="fg-number">07</span><strong>级联阴影图集</strong><span class="fg-sub">CSM 4×1K / 过场 4×2K+2K</span></a></div><div class="fg-column"><div class="fg-column-title"><span>03 / SCREEN & RT</span><b>风化与混合光追</b></div><a aria-label="8. 水面微几何、水下掩码与 64 变体 Tile 风化 [Compute / Graphics]" class="fg-node" data-stage="8" href="#stage-08"><span class="fg-number">08</span><strong>水面微几何 · 风化</strong><span class="fg-sub">Water Depth · 64 Weathering</span></a><a aria-label="9. Tile 阴影掩码、多层级混合 GI 与 BentCones [Compute]" class="fg-node" data-stage="9" href="#stage-09"><span class="fg-number">09</span><strong>阴影掩码 · 混合 GI</strong><span class="fg-sub">ShadowMask · ScreenProbes</span></a><a aria-label="10. 三套独立镜面反射：SSR 预追踪、光线分桶与降噪 [Compute]" class="fg-node" data-stage="10" href="#stage-10"><span class="fg-number">10</span><strong>三管线镜面反射</strong><span class="fg-sub">SSR → RayBudget → BVH</span></a></div><div class="fg-column"><div class="fg-column-title"><span>04 / SHADING</span><b>着色 · 水体 · 云</b></div><a aria-label="11. 160+ 特化材质 Tile 延迟 PBR 光照与半分辨率 SSS [Graphics]" class="fg-node" data-stage="11" href="#stage-11"><span class="fg-number">11</span><strong>延迟 PBR · 皮肤 SSS</strong><span class="fg-sub">160+ PBR Materials · Half SSS</span></a><a aria-label="12. 水面法线解析、水下体积折射与延迟合成 [Compute / Graphics]" class="fg-node" data-stage="12" href="#stage-12"><span class="fg-number">12</span><strong>水面解析 · 水下体积</strong><span class="fg-sub">Water Normal · Vol Refraction</span></a><a aria-label="13. 32 类分桶体积云光线步进与前向透明折射 [Compute / Graphics]" class="fg-node" data-stage="13" href="#stage-13"><span class="fg-number">13</span><strong>体积云 · 玻璃透明</strong><span class="fg-sub">32-Bin Raymarch · AlphaTrans</span></a></div><div class="fg-column"><div class="fg-column-title"><span>05 / OUTPUT</span><b>时序与 4K 输出</b></div><a aria-label="14. TAA2 时序抗锯齿、自动对焦景深与地平线热浪 [Compute / Graphics]" class="fg-node" data-stage="14" href="#stage-14"><span class="fg-number">14</span><strong>TAA2 · 景深 · 热浪</strong><span class="fg-sub">TAA2 Resolve · DoF · HeatHaze</span></a><a aria-label="15. 运动模糊、深度加权曝光、Bloom、镜头炫光与双边色调映射 [Compute / Graphics]" class="fg-node" data-stage="15" href="#stage-15"><span class="fg-number">15</span><strong>运动模糊 · Bloom · 调色</strong><span class="fg-sub">VBD MB · Karis · Lens · ACES</span></a><a aria-label="16. 5-Tap Catmull-Rom 升采样、3D 小地图与 4K HUD 呈现 [Graphics]" class="fg-node" data-stage="16" href="#stage-16"><span class="fg-number">16</span><strong>5-Tap 升采样 · 4K HUD</strong><span class="fg-sub">Catmull-Rom + BlueNoise → 4K</span></a></div></div>
+    </div>
+  </div>
+  <script id="framegraph-connections" type="application/json">[[1, 2, "order"], [2, 3, "order"], [3, 4, "order"], [4, 6, "order"], [6, 7, "order"], [7, 8, "order"], [8, 9, "order"], [9, 10, "order"], [10, 11, "order"], [11, 12, "order"], [12, 13, "order"], [13, 14, "order"], [14, 15, "order"], [15, 16, "order"], [5, 4, "resource"], [1, 4, "resource"], [2, 8, "resource"], [3, 9, "resource"], [3, 13, "resource"], [7, 9, "resource"], [8, 11, "resource"], [9, 11, "resource"], [10, 11, "resource"], [10, 12, "resource"], [14, 15, "resource"], [15, 16, "resource"]]</script>
+</section>
+
+<figure class="article-diagram">
+  <a aria-label="打开完整矢量图 · GTA 6 整帧执行顺序、核心资源与 GPU 耗时占比图" href="diagrams/gta6-frame-pipeline.svg" rel="noopener" target="_blank">
+    <img alt="GTA 6 (RAGE 9) 整帧渲染管线与核心资源流向矢量图" decoding="async" height="1080" loading="lazy" src="diagrams/gta6-frame-pipeline.svg" width="1600"/>
+  </a>
+  <figcaption>GTA 6 (RAGE 9) 主帧 00_46_59 完整管线、共享资源总线与实测 GPU 耗时相对占比（RTX 5080 + VIctory 兼容层）。<a href="diagrams/gta6-frame-pipeline.svg" rel="noopener" target="_blank">打开完整矢量图 ↗</a></figcaption>
+</figure>
+
+<!-- ==================== CONFIGS ==================== -->
+<h2 id="configs">Configs｜主帧与过场辅帧实测配置对照</h2>
+<p>下表所有数字均由自研 <code>d3d12_probe.dll</code> 在 Nsight Replayer 真实回放期间逐调用拦截统计得出，明确区分 GTA 6 原生 SM 6.6 调用与 <code>VIctory-NVIDIA</code> SM 5.1 兼容层开销：</p>
+
+<div class="table-scroll"><table>
+<thead>
+<tr><th>指标项目</th><th>主分析帧 <code>00_46_59</code>（玩法：海上快艇 + 体积云）</th><th>对比辅帧 <code>00_39_24</code>（过场：近景人物 + 玻璃瓶）</th></tr>
+</thead>
+<tbody>
+<tr><td>帧号 / 截帧体积</td><td>Frame 16292 · 4.14 GB（健康回放）</td><td>Frame 12380 · 4.06 GB（健康回放）</td></tr>
+<tr><td>内部渲染 → 最终输出</td><td><code>2560×1440</code>（2/3 每轴） → <code>3840×2160</code>（4K）</td><td><code>2560×1440</code> → <code>3840×2160</code>（4K）</td></tr>
+<tr><td>主深度缓冲</td><td><code>2560×1440 D32_FLOAT_S8X24_UINT</code>（Reversed-Z, near=0.15, far=10000）</td><td>同左（Reversed-Z D32S8）</td></tr>
+<tr><td>主 G-Buffer 附件</td><td>4× <code>RGBA8</code> MRT + <code>RG16F</code> Motion Vectors（共 5 活跃写入）</td><td>同左（含近景皮肤 SSS 与发丝 V-Buffer）</td></tr>
+<tr><td>级联阴影（CSM）规格</td><td><code>1024×4096 D16</code>（4× 1024²）</td><td><strong>动态升格</strong> <code>2048×8192 D16</code>（4× 2048²）+ 2× <code>2048²</code> 角色阴影</td></tr>
+<tr><td>D3D12 追踪资源总数</td><td>36,566 个资源对象</td><td>37,515 个资源对象</td></tr>
+<tr><td>PSO 总数（原生 / 兼容层）</td><td>1,176（<strong>1,168 原生 SM 6.6</strong> + 8 兼容层 SM 5.1）</td><td>1,258（<strong>1,250 原生 SM 6.6</strong> + 8 兼容层 SM 5.1）</td></tr>
+<tr><td>原生 SM 6.6 调用总数</td><td><strong>6,002</strong>（ExecIndirect 3,708 · Dispatch 1,630 · DispatchMesh 264 · Draw 209 · DrawIdx 191）</td><td><strong>7,394</strong>（ExecIndirect 4,730 · Dispatch 1,354 · Draw 819 · DispatchMesh 428 · DrawIdx 63）</td></tr>
+<tr><td>兼容层 SM 5.1 注入调用</td><td>855（Dispatch 854 + Draw 1）</td><td>921（Dispatch 920 + Draw 1）</td></tr>
+<tr><td>Rockstar 原生着色器还原率</td><td><strong>86.47%</strong>（1,655 / 1,914 次引用）</td><td><strong>87.30%</strong>（1,794 / 2,055 次引用）</td></tr>
+<tr><td>实测 Direct 队列 GPU 耗时</td><td>23.03 ms 总计（原生提交 22.84 ms · 纯兼容层 0.19 ms）</td><td>同平台量级（未启用 BVH 参考相对值）</td></tr>
+</tbody>
+</table></div>
+
+<figure class="texture-figure"><button aria-label="打开纹理预览: 过场对比辅帧最终画面（Frame 12380） · 3840×2160 · R8G8B8A8_UNORM" class="figure-open" data-figure="f001" style="aspect-ratio:1600/900"><img alt="过场对比辅帧最终画面（Frame 12380） · 3840×2160 · R8G8B8A8_UNORM" decoding="async" height="900" loading="lazy" src="img/f001.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>过场对比辅帧最终画面（Frame 12380） · 3840×2160 · R8G8B8A8_UNORM</figcaption></figure>
+
+<p>下文中的 <code>exec#4311</code> 表示本次回放中 Direct 队列的 <code>ExecuteCommandLists</code> 批次序号，<code>r12063</code> 表示探针分配的 D3D12 资源 ID，形如 <span class="shader-tag">MS_VS_TransformD</span> 的标签均为从 <code>shaders.rpf</code> 精确还原的 Rockstar RAGE 9 原生着色器入口名。HDR 预览采用 Reinhard <code>C/(1+C)</code> 加 Gamma 2.2 显示，点击任意图片即可在纹理查看器中读取未经压缩的真实浮点原始值。</p>
+
+<!-- ==================== ARCHITECTURE OVERVIEW ==================== -->
+<h2 id="arch-overview">Architecture｜D3D12.X、Mesh Shader 与 GPU-Driven 架构总览</h2>
+<p>把主帧 1,168 个原生 SM 6.6 PSO 和 6,002 次渲染调用按管线类型展开，可以一眼看出 RAGE 9 与上一代 GTA V / RDR2 之间最根本的代际跃迁：</p>
+
+<div class="table-scroll"><table>
+<thead>
+<tr><th>管线类型（主帧 1,168 原生 PSO）</th><th style="text-align:right">PSO 数量</th><th>典型代表着色器</th><th>承担职责</th></tr>
+</thead>
+<tbody>
+<tr><td>纯 Compute（<code>CS</code>）</td><td style="text-align:right">588 (50.3%)</td><td><span class="shader-tag">CS_BatchCullMeshlets</span> · <span class="shader-tag">CS_RayPrePass_Opaque_SSR</span> · <span class="shader-tag">CS_Gather_Classified_0..31</span></td><td>GPU 裁剪、海洋 FFT/PDE、发丝模拟、混合 GI/反射、体积云、TAA2、后处理</td></tr>
+<tr><td>传统图形含 GS（<code>VS+PS+GS</code>）</td><td style="text-align:right">251 (21.5%)</td><td><span class="shader-tag">VS_TiledLighting | TL_PS_PBR_MATERIAL_*</span> · <span class="shader-tag">VS_TiledWeathering_*</span></td><td>Tile 化全屏/分块光栅着色（风化 64 变体 + PBR 光照 160+ 变体 + SSS）</td></tr>
+<tr><td>网格着色器（<code>MS+PS</code> &amp; <code>MS</code>）</td><td style="text-align:right">223 (19.1%)</td><td><span class="shader-tag">MS_VS_TransformD</span> · <span class="shader-tag">MST_DS_TerrainTransform</span> · <span class="shader-tag">MS_VS_CascadeShadows_draw</span></td><td>全场景不透明静态/骨骼几何、地形曲面细分、电缆、CSM 阴影与 3D 小地图</td></tr>
+<tr><td>传统图形（<code>VS+PS</code> / <code>VS</code>）</td><td style="text-align:right">106 (9.1%)</td><td><span class="shader-tag">VS_OctaWind</span> · <span class="shader-tag">VS_HairStrandGeometry</span> · <span class="shader-tag">PS_TAA2_SpatialUpscaleWithDithering</span></td><td>远景八面体植被公告板、发丝几何、粒子、后处理全屏与 4K UI 合成</td></tr>
+</tbody>
+</table></div>
+
+<p>有四项核心工程设计贯穿整帧：</p>
+<ul>
+  <li><strong>61.8%–64.0% 的原生提交全部是 <code>ExecuteIndirect</code>：</strong>主帧 6,002 次原生调用中有 <strong>3,708 次</strong>为 GPU 间接提交（辅帧 7,394 次中有 <strong>4,730 次</strong>）。不仅静态与骨骼 Meshlet 裁剪后由 GPU 自主填写绘制参数，连 Tile 化风化、延迟 PBR 材质分桶、光线追踪 ShaderBinning 与 32 类体积云步进也全数由 GPU 自主调度，CPU 端提交被压缩到极低。</li>
+  <li><strong>128 顶点 / 128 图元 Meshlet 几何管线：</strong>对主几何网格着色器 <span class="shader-tag">MS_VS_TransformD</span> 做 DXIL 反汇编，实证其线程组为 <code>NumThreads=(128,1,1)</code>，并通过 <code>dx.op.setMeshOutputCounts(128, 128)</code> 发射每簇至多 128 顶点、128 三角形的 Meshlet（精准契合 Xbox Series X RDNA2 双 Wave64 吞吐）；地形与近景置换则采用计算着色器预处理 + 网格着色器细分（<code>MSTS_*</code> + <code>MST_DS_*</code>）。</li>
+  <li><strong>彻底的 Bindless 资源堆寻址（SM 6.6 <code>ResourceDescriptorHeap</code>）：</strong>反汇编全部 14 个核心着色器可见，几乎所有纹理、缓冲区与常量缓冲都通过 <code>cb0</code> 传入偏移量再经 <code>dx.op.createHandleFromHeap</code> 动态索引全局描述符堆，彻底消除传统槽位绑定瓶颈。</li>
+  <li><strong>零 DXR API 的纯 Compute 硬件光追架构：</strong>在 D3D12 追踪中未出现任何 <code>CreateStateObject</code> 或 <code>DispatchRays</code> 调用。RAGE 9 直接在 Compute Shader 内使用 40 位原始虚拟地址与 RDNA2 硬件 <code>image_bvh64_intersect_ray</code> 指令遍历脱水静态世界 BVH 及由 <code>XboxBvhBuilder.dll</code>（52 个计算着色器）动态构建的蒙皮/风动植被/发丝 BVH。</li>
+</ul>
+
+<!-- ==================== FRAME WALKTHROUGH ==================== -->
+<h2 id="frame-walk">Frame｜从帧首到 4K 呈现逐 Pass 深度拆解</h2>
+
+<!-- STAGE 1 -->
+<h3 id="stage-01">1. Z-Prepass、GPU 裁剪与 Hi-Z 金字塔 [Graphics / Compute]</h3>
+<p><strong>事件 <code>exec#4281</code>（0.48 ms，439 次原生调用）、<code>exec#4289</code>（0.35 ms）、<code>exec#4293</code>（0.24 ms）、<code>exec#4310</code>（0.03 ms）。</strong> 整帧首先在 <code>exec#4281</code> 完成角色前置骨骼蒙皮（69 次 <span class="shader-tag">ped_skinning_cs:CS_PedStandardSkinning_*</span>）与贴花堆碎片整理（<span class="shader-tag">vfx_triangleClip:CS_DefragHeap_ProcessFreeRequests</span>），随即通过 <span class="shader-tag">MS_VS_Transform_PositionOnly</span>（180 次）和 <span class="shader-tag">MS_VS_PedTransformPreSkinD_PositionOnly</span>（66 次）将大型遮挡物与主角快艇的纯位置几何写入主 Reversed-Z 深度缓冲 <code>r11096</code>（<code>2560×1440 D32_FLOAT_S8X24_UINT</code>）。</p>
+<p>紧接着 <span class="shader-tag">depth_pyramid:CS_InitDepthPyramidWithCpuOcclusion3x3</span> 结合 CPU 软遮挡结果构建出 10 级 <code>1024×512 R32_FLOAT</code> Hi-Z 深度金字塔 <code>r12083</code>。随后 <code>exec#4289</code> 与 <code>exec#4293</code> 利用这份 Hi-Z 对全场景实例做两阶段 GPU 视锥与遮挡裁剪：<span class="shader-tag">InstanceCulling:CS_Prop_BatchCull</span>、<span class="shader-tag">CS_Tree_BatchCull</span>、<span class="shader-tag">CS_Grass_BatchCull</span>、<span class="shader-tag">CS_Slod_BatchCull</span> 以及 <span class="shader-tag">meshlet_culling:CS_BatchCullBatchCSMeshlets</span>，为后续 G-Buffer 准备紧凑的间接参数队列。</p>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 主场景 Reversed-Z 深度缓冲（Depth Prepass + G-Buffer） · 2560×1440 · D32_FLOAT_S8X24" class="figure-open" data-figure="f008" style="aspect-ratio:1600/900"><img alt="主场景 Reversed-Z 深度缓冲（Depth Prepass + G-Buffer） · 2560×1440 · D32_FLOAT_S8X24" decoding="async" height="900" loading="lazy" src="img/f008.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>主场景 Reversed-Z 深度缓冲（Depth Prepass + G-Buffer） · 2560×1440 · D32_FLOAT_S8X24</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: Hi-Z 深度金字塔 Mip 0（CS_InitDepthPyramid3x3） · 1024×512 · R32_FLOAT" class="figure-open" data-figure="f009" style="aspect-ratio:1024/512"><img alt="Hi-Z 深度金字塔 Mip 0（CS_InitDepthPyramid3x3） · 1024×512 · R32_FLOAT" decoding="async" height="512" loading="lazy" src="img/f009.webp" width="1024"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>Hi-Z 深度金字塔 Mip 0（CS_InitDepthPyramid3x3） · 1024×512 · R32_FLOAT</figcaption></figure></div>
+
+<!-- STAGE 2 -->
+<h3 id="stage-02">2. 双层物理海洋模拟：深海 FFT 与浅水 PDE [Compute / Graphics]</h3>
+<p><strong>事件 <code>exec#4283</code>（0.12 ms）、<code>exec#4295</code>（0.63 ms，81 次调用）、<code>exec#4327</code>（0.06 ms）。</strong> 在莱奥尼达群岛开船的主帧中，GTA 6 展现了极其豪华的<strong>双层耦合流体海洋系统</strong>：</p>
+<ul>
+  <li><strong>深海频域 FFT 波谱（<code>OceanWaveSim</code>）：</strong>6 次 <span class="shader-tag">CS_GeneratePowerSpectrum</span> 生成海浪频谱，经 7 次 <span class="shader-tag">CS_InverseFFT_X</span> 与 7 次 <span class="shader-tag">CS_InverseFFT_Y</span> 逆傅里叶变换得到多尺度周期海浪位移，随后由 <span class="shader-tag">waterTex:CS_ComputeDeepOceanGradients</span> 算出 <code>256×256 R16G16B16A16_SNORM</code>（8 级 Mip）法线/梯度场。</li>
+  <li><strong>浅水时域 PDE 流体与船体交互（<code>ShallowWaterSim</code>）：</strong>针对快艇周围区域，<span class="shader-tag">VS_QuadMaskDrawDisturbers</span> 与 <span class="shader-tag">VS_SurfaceWaveDisturbers</span> 将船体与障碍物光栅化为流场扰动器，再运行 4 轮 CFL 自适应时间步归约（<span class="shader-tag">CS_MinTimestepReduce</span> + <span class="shader-tag">CS_Sweep</span>）求解浅水方程，同步驱动动态交互泡沫（<span class="shader-tag">water_interaction_foam:CS_DisturbersContribution</span>）并将浮力高度压缩回读供物理引擎计算船体摇摆。</li>
+</ul>
+
+<figure class="texture-figure"><button aria-label="打开纹理预览: 深海 FFT 波浪梯度与位移场（CS_ComputeDeepOceanGradients） · 256×256 · R16G16B16A16_SNORM" class="figure-open" data-figure="f002" style="aspect-ratio:512/512"><img alt="深海 FFT 波浪梯度与位移场（CS_ComputeDeepOceanGradients） · 256×256 · R16G16B16A16_SNORM" decoding="async" height="512" loading="lazy" src="img/f002.webp" width="512"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>深海 FFT 波浪梯度与位移场（CS_ComputeDeepOceanGradients） · 256×256 · R16G16B16A16_SNORM</figcaption></figure>
+
+<!-- STAGE 3 -->
+<h3 id="stage-03">3. 大气查找表、云密度场、角色计算图与发丝物理 [Compute]</h3>
+<p><strong>事件 <code>exec#4301</code>（0.58 ms，716 次调用）、<code>exec#4305</code>（0.16 ms，89 次调用）、<code>exec#4309</code>（0.27 ms，20 次调用）。</strong> 这一阶段在主 G-Buffer 绘制前把所有环境先验与动态角色变形全部备齐：</p>
+<ul>
+  <li><strong>物理大气与云图先验：</strong><span class="shader-tag">sky_scattering:CS_Transmittance</span> 输出 <code>256×64 R10G10B10A2_UNORM</code> 光学透射率 LUT（对应公式 <span class="math" data-display="false">T(\mathbf{x},\mathbf{v})=\exp(-\int\sigma_t(s)\,ds)</span>），<span class="shader-tag">CS_MultipleScattering</span> 与 <span class="shader-tag">CS_AerialPerspectiveVolumes</span> 建立多重散射与空气透视；同时 <span class="shader-tag">scattering_transmittance_system:CS_CloudMap</span>（<code>256×256</code>）与 <span class="shader-tag">CS_CloudDensityField</span>（<code>384×384</code>）生成俯视云层分布，<code>exec#4309</code> 进一步渲染 <code>128×128</code> 抛物面天空反射图 <span class="shader-tag">ps_sky_paraboloid_reflection</span> 与 <code>512×512</code> 网格化的天空辐亮度探针缓存 <span class="shader-tag">CS_SkyRadianceCache</span>（注意图 <code>f007</code> 中肉眼可见的 32×32 探针分块阵列！）。</li>
+  <li><strong>角色 GPU 计算图（<code>compute_graph_ops</code>）与发丝物理（<code>smh</code>）：</strong>在 <code>exec#4301</code> 中意外捕获到超过 <strong>350 次</strong>通用张量/矩阵算子调度——<span class="shader-tag">CS_VecMatMulAlignedOperation</span>（70×）、<span class="shader-tag">CS_TransposeVecMatMulAlignedOperation</span>（28×）、<span class="shader-tag">CS_ConcatAlignedOperation</span>（14×）、<span class="shader-tag">CS_PlaceAddAlignedTechnique</span>（42×），紧接 <span class="shader-tag">ped_standard_head_cs:CS_BlendshapeTranslationsHSSGraphOutputExtract</span> 与 <span class="shader-tag">CS_ReconstructBlendshapeNormals</span>，实证 RAGE 9 已在 GPU 端直接执行基于计算图的面部/衣物神经网络或高阶姿态变形求解！随后的 <code>exec#4305</code> 执行 89 次发丝物理模拟（<span class="shader-tag">smh_sim_3:CS_WavePerSplineConstraint_32</span> 与 <span class="shader-tag">smh_gen_*:CS_InterpolateStrands</span>）解算每根发丝样条约束。</li>
+  <li><strong>世界空间光源分簇与植被压倒：</strong>同步完成 <span class="shader-tag">tiled_lighting:CS_ClusterLightsWorldSpace</span> 与草地压倒轨迹图（<span class="shader-tag">PS_TrailMapPathSegmentGrassFlatten</span>）。</li>
+</ul>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 物理大气透射率查找表（sky_scattering:CS_Transmittance） · 256×64 · R10G10B10A2_UNORM" class="figure-open" data-figure="f003" style="aspect-ratio:512/128"><img alt="物理大气透射率查找表（sky_scattering:CS_Transmittance） · 256×64 · R10G10B10A2_UNORM" decoding="async" height="128" loading="lazy" src="img/f003.webp" width="512"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>物理大气透射率查找表（sky_scattering:CS_Transmittance） · 256×64 · R10G10B10A2_UNORM</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 俯视云层覆盖与密度图（CS_CloudMap） · 256×256 · R11G11B10_FLOAT" class="figure-open" data-figure="f004" style="aspect-ratio:512/512"><img alt="俯视云层覆盖与密度图（CS_CloudMap） · 256×256 · R11G11B10_FLOAT" decoding="async" height="512" loading="lazy" src="img/f004.webp" width="512"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>俯视云层覆盖与密度图（CS_CloudMap） · 256×256 · R11G11B10_FLOAT</figcaption></figure></div>
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 俯视积云高度与距离场（CS_CloudDensityField） · 384×384 · R16G16B16A16_FLOAT" class="figure-open" data-figure="f005" style="aspect-ratio:512/512"><img alt="俯视积云高度与距离场（CS_CloudDensityField） · 384×384 · R16G16B16A16_FLOAT" decoding="async" height="512" loading="lazy" src="img/f005.webp" width="512"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>俯视积云高度与距离场（CS_CloudDensityField） · 384×384 · R16G16B16A16_FLOAT</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 抛物面天空环境反射图（ps_sky_paraboloid_reflection） · 128×128 · R16G16B16A16_FLOAT" class="figure-open" data-figure="f006" style="aspect-ratio:512/512"><img alt="抛物面天空环境反射图（ps_sky_paraboloid_reflection） · 128×128 · R16G16B16A16_FLOAT" decoding="async" height="512" loading="lazy" src="img/f006.webp" width="512"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>抛物面天空环境反射图（ps_sky_paraboloid_reflection） · 128×128 · R16G16B16A16_FLOAT</figcaption></figure></div>
+<figure class="texture-figure"><button aria-label="打开纹理预览: 天空辐亮度探针网格缓存（CS_SkyRadianceCache） · 512×512 · R11G11B10_FLOAT" class="figure-open" data-figure="f007" style="aspect-ratio:512/512"><img alt="天空辐亮度探针网格缓存（CS_SkyRadianceCache） · 512×512 · R11G11B10_FLOAT" decoding="async" height="512" loading="lazy" src="img/f007.webp" width="512"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>天空辐亮度探针网格缓存（CS_SkyRadianceCache） · 512×512 · R11G11B10_FLOAT</figcaption></figure>
+
+<!-- STAGE 4 -->
+<h3 id="stage-04">4. 主延迟 G-Buffer：Mesh Shader 与五附件布局 [Graphics]</h3>
+<p><strong>事件 <code>exec#4311</code>（4.03 ms，2,068 次原生调用，其中 1,900 次 <code>ExecuteIndirect</code> + 105 次 <code>DispatchMesh</code>）。</strong> 这是全帧几何提交最密集的阶段。绝大多数场景物体、船体、跨海大桥与水下海床均由网格着色器驱动：<span class="shader-tag">MS_VS_TransformD | PS_DeferredTextured</span>（862 次）、骨骼角色 <span class="shader-tag">MS_VS_PedTransformPreSkinD | PS_DeferredPedTexturedNC</span>（138 次）、跨海电线电缆 <span class="shader-tag">MSNC_VS_Cable | PS_Cable_Deferred</span>（105 次）、地形曲面细分 <span class="shader-tag">MSTS_VS_TerrainTransformPassthrough</span> + <span class="shader-tag">MST_DS_TerrainTransform</span>（45 对）。而中远景海量树木与海岸植被则切换为八面体风动公告板（Octahedral Impostors）：<span class="shader-tag">MS_VS_OctaSLODWind | PS_OctaSLODReZ</span>（112 次）与 <span class="shader-tag">VS_OctaWind | PS_Octa</span>（106 次），在极低顶点数下保留多视角立体感与风吹动画。</p>
+<p>值得特别指出的是：<strong>水下海床、水草与水线以下船体在这一步就完整写入不透明 G-Buffer</strong>（见图 <code>f010</code> 船体周围清晰的绿色海底海草！），这为后续真实的水下光照与折射透射打下基础。</p>
+
+<h4 id="stage-04-mrt">4.1 五附件通道拆解与过场近景特写验证</h4>
+<p>结合 <span class="shader-tag">PS_DeferredTextured_AlphaClip</span> 的 DXIL 反汇编（精确验证其向 <code>SV_Target0..3</code> 写入 4×<code>float4</code>、向 <code>SV_Target4</code> 写入 <code>float2</code>）以及主帧与过场辅帧逐通道实测，我们完整破译了 GTA 6 的 G-Buffer 紧凑编码方案：</p>
+
+<div class="table-scroll"><table>
+<thead>
+<tr><th>附件槽位</th><th>分辨率与格式</th><th>R / G / B 通道实证含义</th><th>Alpha 通道实证含义</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>MRT0</strong> (<code>r12063</code>)</td><td><code>2560×1440 R8G8B8A8_TYPELESS</code> (sRGB)</td><td>sRGB 基础反照率 <strong>Albedo</strong>（含海底海草与人物贴图）</td><td>半透明/植被透射与润湿辅助掩码（在风化 Pass 中会被原位修改）</td></tr>
+<tr><td><strong>MRT1</strong> (<code>r12066</code>)</td><td><code>2560×1440 R8G8B8A8_UNORM</code></td><td>高精度压缩 <strong>世界空间法线</strong>（R 粗方向 + G/B 精细分量编码）</td><td><strong>烘焙环境光遮蔽（Baked AO / 自阴影）</strong>（见 <code>f018</code> 帽檐与衣褶软阴影）</td></tr>
+<tr><td><strong>MRT2</strong> (<code>r12070</code>)</td><td><code>2560×1440 R8G8B8A8_UNORM</code></td><td><strong>PBR 镜面反射率 F0 (RGB)</strong>：非金属统一 ~0.04 深灰，金属镀铬与彩色墨镜高亮</td><td><strong>表面光滑度（Glossiness / Smoothness）</strong>（船壳玻璃钢与镀铬高亮，织物/皮肤偏暗）</td></tr>
+<tr><td><strong>MRT3</strong> (<code>r11095</code>)</td><td><code>2560×1440 R8G8B8A8_UNORM</code></td><td><strong>R</strong>：材质/BRDF 分类 ID；<strong>G</strong>：<strong>皮肤 SSS 专属强度掩码</strong>；<strong>B</strong>：对象/角色照明组 ID</td><td>稀疏材质特征位标志（仅 15 个离散值：清漆/润湿/自发光/风化开关）</td></tr>
+<tr><td><strong>MRT4</strong> (<code>r12054</code>)</td><td><code>2560×1440 R16G16_FLOAT</code></td><td>逐像素屏幕空间 <strong>Motion Vectors (vx, vy)</strong>；无几何天空像素统一写入哨兵值 <code>-10000</code></td><td>双通道格式无 Alpha</td></tr>
+</tbody>
+</table></div>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: G-Buffer MRT0 · sRGB 基础颜色 Albedo（含水下海床与船体） · 2560×1440 · R8G8B8A8_TYPELESS" class="figure-open" data-figure="f010" style="aspect-ratio:1600/900"><img alt="G-Buffer MRT0 · sRGB 基础颜色 Albedo（含水下海床与船体） · 2560×1440 · R8G8B8A8_TYPELESS" decoding="async" height="900" loading="lazy" src="img/f010.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>G-Buffer MRT0 · sRGB 基础颜色 Albedo（含水下海床与船体） · 2560×1440 · R8G8B8A8_TYPELESS</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: G-Buffer MRT1 · 世界法线编码（RGB） · 2560×1440 · R8G8B8A8_UNORM" class="figure-open" data-figure="f011" style="aspect-ratio:1600/900"><img alt="G-Buffer MRT1 · 世界法线编码（RGB） · 2560×1440 · R8G8B8A8_UNORM" decoding="async" height="900" loading="lazy" src="img/f011.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>G-Buffer MRT1 · 世界法线编码（RGB） · 2560×1440 · R8G8B8A8_UNORM</figcaption></figure></div>
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: G-Buffer MRT1.A · 烘焙环境光遮蔽（Baked AO） · 2560×1440 · R8G8B8A8_UNORM" class="figure-open" data-figure="f012" style="aspect-ratio:1600/900"><img alt="G-Buffer MRT1.A · 烘焙环境光遮蔽（Baked AO） · 2560×1440 · R8G8B8A8_UNORM" decoding="async" height="900" loading="lazy" src="img/f012.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>G-Buffer MRT1.A · 烘焙环境光遮蔽（Baked AO） · 2560×1440 · R8G8B8A8_UNORM</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: G-Buffer MRT2.RGB · PBR 镜面反射率 F0（非金属 ~0.04 / 金属高亮） · 2560×1440 · R8G8B8A8_UNORM" class="figure-open" data-figure="f013" style="aspect-ratio:1600/900"><img alt="G-Buffer MRT2.RGB · PBR 镜面反射率 F0（非金属 ~0.04 / 金属高亮） · 2560×1440 · R8G8B8A8_UNORM" decoding="async" height="900" loading="lazy" src="img/f013.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>G-Buffer MRT2.RGB · PBR 镜面反射率 F0（非金属 ~0.04 / 金属高亮） · 2560×1440 · R8G8B8A8_UNORM</figcaption></figure></div>
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: G-Buffer MRT2.A · 表面光滑度（Glossiness / Smoothness） · 2560×1440 · R8G8B8A8_UNORM" class="figure-open" data-figure="f014" style="aspect-ratio:1600/900"><img alt="G-Buffer MRT2.A · 表面光滑度（Glossiness / Smoothness） · 2560×1440 · R8G8B8A8_UNORM" decoding="async" height="900" loading="lazy" src="img/f014.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>G-Buffer MRT2.A · 表面光滑度（Glossiness / Smoothness） · 2560×1440 · R8G8B8A8_UNORM</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: G-Buffer MRT3 · 材质分类 ID、皮肤 SSS 与特征标志位 · 2560×1440 · R8G8B8A8_UNORM" class="figure-open" data-figure="f015" style="aspect-ratio:1600/900"><img alt="G-Buffer MRT3 · 材质分类 ID、皮肤 SSS 与特征标志位 · 2560×1440 · R8G8B8A8_UNORM" decoding="async" height="900" loading="lazy" src="img/f015.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>G-Buffer MRT3 · 材质分类 ID、皮肤 SSS 与特征标志位 · 2560×1440 · R8G8B8A8_UNORM</figcaption></figure></div>
+<figure class="texture-figure"><button aria-label="打开纹理预览: G-Buffer MRT4 · 逐像素屏幕运动矢量（天空写入 -10000 哨兵值） · 2560×1440 · R16G16_FLOAT" class="figure-open" data-figure="f016" style="aspect-ratio:1600/900"><img alt="G-Buffer MRT4 · 逐像素屏幕运动矢量（天空写入 -10000 哨兵值） · 2560×1440 · R16G16_FLOAT" decoding="async" height="900" loading="lazy" src="img/f016.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>G-Buffer MRT4 · 逐像素屏幕运动矢量（天空写入 -10000 哨兵值） · 2560×1440 · R16G16_FLOAT</figcaption></figure>
+
+<p>在过场辅帧 <code>00_39_24</code>（近景人物 Cal 与 Jason）的 G-Buffer 拆解中，这套编码设计一目了然：<code>f018</code>（MRT1.A）清晰呈现了鸭舌帽檐下、胡须下方与衣领处的精细烘焙 AO；<code>f019</code>（MRT2.RGB）让 Cal 的蓝绿色反光墨镜直接携带彩色 F0、金属船栓呈纯白、皮肤与衬衫保持低值电介质 F0；<code>f020</code>（MRT3.G）则<strong>只点亮 Cal 的面部、耳朵、脖颈、手臂与 Jason 的后颈</strong>，其余一切硬表面与树叶全黑，是驱动后续半分辨率皮肤次表面散射的铁证。</p>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 过场辅帧 G-Buffer MRT0 · 近景角色面部、夏威夷衬衫与啤酒瓶 Albedo · 2560×1440" class="figure-open" data-figure="f017" style="aspect-ratio:1600/900"><img alt="过场辅帧 G-Buffer MRT0 · 近景角色面部、夏威夷衬衫与啤酒瓶 Albedo · 2560×1440" decoding="async" height="900" loading="lazy" src="img/f017.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>过场辅帧 G-Buffer MRT0 · 近景角色面部、夏威夷衬衫与啤酒瓶 Albedo · 2560×1440</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 过场辅帧 G-Buffer MRT1.A · 角色面部、帽檐与衣褶烘焙 AO · 2560×1440" class="figure-open" data-figure="f018" style="aspect-ratio:1600/900"><img alt="过场辅帧 G-Buffer MRT1.A · 角色面部、帽檐与衣褶烘焙 AO · 2560×1440" decoding="async" height="900" loading="lazy" src="img/f018.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>过场辅帧 G-Buffer MRT1.A · 角色面部、帽檐与衣褶烘焙 AO · 2560×1440</figcaption></figure></div>
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 过场辅帧 G-Buffer MRT2.RGB · 墨镜彩色 F0、金属配件与织物区分 · 2560×1440" class="figure-open" data-figure="f019" style="aspect-ratio:1600/900"><img alt="过场辅帧 G-Buffer MRT2.RGB · 墨镜彩色 F0、金属配件与织物区分 · 2560×1440" decoding="async" height="900" loading="lazy" src="img/f019.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>过场辅帧 G-Buffer MRT2.RGB · 墨镜彩色 F0、金属配件与织物区分 · 2560×1440</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 过场辅帧 G-Buffer MRT3.G · 皮肤次表面散射（SSS）专属掩码通道 · 2560×1440" class="figure-open" data-figure="f020" style="aspect-ratio:1600/900"><img alt="过场辅帧 G-Buffer MRT3.G · 皮肤次表面散射（SSS）专属掩码通道 · 2560×1440" decoding="async" height="900" loading="lazy" src="img/f020.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>过场辅帧 G-Buffer MRT3.G · 皮肤次表面散射（SSS）专属掩码通道 · 2560×1440</figcaption></figure></div>
+
+<!-- STAGE 5 -->
+<h3 id="stage-05">5. 地形虚拟纹理（Virtual Texture）缓存与反馈 [G-Buffer 内]</h3>
+<p><strong>事件 <code>exec#4309</code>（主帧反馈维护）、<code>exec#5330</code>（辅帧 <code>00_39_24</code> 物理页缓存）。</strong> 开放世界无缝大地形在 RAGE 9 中由完整的 GPU 反馈式虚拟纹理系统驱动：每帧先运行 4 个计算着色器（<span class="shader-tag">terrain_virtual_texture:CS_ClearFeedbackSetup</span>、<span class="shader-tag">CS_ProcessFeedbackBuffer</span>、<span class="shader-tag">CS_ComputeFeedbackList</span>、<span class="shader-tag">CS_ClearPageFeedback</span>）汇总上一帧地形像素请求的虚拟页号，将新页烘焙写入物理页缓存。</p>
+<p>我们从过场辅帧成功回读了真实的地形物理页缓存纹理（图 <code>f021</code>）：尺寸为精确的 <strong><code>1320×1320 R8G8B8A8_UNORM</code></strong>，恰好构成 <strong>10×10 个 <code>132×132</code> 物理页（128×128 有效纹素 + 每边 2 像素硬件各向异性过滤 Border）</strong>，画面上不同色调的方形区块清晰展现了当前驻留缓存中的海岸沙地与植被地表页。</p>
+
+<figure class="texture-figure"><button aria-label="打开纹理预览: 地形虚拟纹理物理页缓存（10×10 页阵，132×132/页） · 1320×1320 · R8G8B8A8_UNORM" class="figure-open" data-figure="f021" style="aspect-ratio:1024/1024"><img alt="地形虚拟纹理物理页缓存（10×10 页阵，132×132/页） · 1320×1320 · R8G8B8A8_UNORM" decoding="async" height="1024" loading="lazy" src="img/f021.webp" width="1024"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>地形虚拟纹理物理页缓存（10×10 页阵，132×132/页） · 1320×1320 · R8G8B8A8_UNORM</figcaption></figure>
+
+<!-- STAGE 6 -->
+<h3 id="stage-06">6. 发丝与投射贴花 V-Buffer 延迟解析 [Graphics / Compute]</h3>
+<p><strong>事件 <code>exec#4315</code>（0.35 ms，80 次原生调用）。</strong> RAGE 9 并未让细密发丝与大量投射贴花在主几何阶段产生严重 Overdraw，而是采用两套独立的 <strong>Visibility Buffer（V-Buffer）延迟解析</strong>流程：</p>
+<ul>
+  <li><strong>发丝 V-Buffer：</strong>16 次 <span class="shader-tag">VS_HairStrandGeometry | PS_HairStrandVBuffer</span> 将物理模拟后的真实几何发丝光栅化至 <code>2560×1440 R32G32_UINT</code> 紧凑可见性缓冲 <code>r12575</code>，再通过 <span class="shader-tag">hair_resolve:CS_HairTileClassify</span> 分块分类并按发丝覆盖复杂度派发 8 个特化核心 <span class="shader-tag">CS_ResolveToGBufferTiled_0..7</span>，将发丝属性直接解析写回主 G-Buffer（并在后处理阶段做 <span class="shader-tag">VS_TiledHairBlur</span> 柔化抗锯齿）。</li>
+  <li><strong>投射贴花 V-Buffer：</strong><span class="shader-tag">vfx_proj_decal_vbuffer:CS_ProjDecalClassify</span> 按 Tile 筛选命中贴花，并区分标量路径与向量路径执行 <span class="shader-tag">CS_ProjDecalResolve_Scalarized / Vectorized</span>，零冗余地把污渍、弹孔、水渍合成进 G-Buffer。随后 <span class="shader-tag">PS_VelocityFill</span> 补全静态背景像素的相机重投影运动矢量。</li>
+</ul>
+
+<!-- STAGE 7 -->
+<h3 id="stage-07">7. 级联阴影图集（CSM）与过场动态升格 [Graphics]</h3>
+<p><strong>主帧 <code>exec#4334</code>（0.85 ms，955 次调用） / 辅帧 <code>exec#5369</code>。</strong> RAGE 9 在阴影图集上展现出极为精明的<strong>情境感知动态预算策略</strong>：</p>
+<ul>
+  <li><strong>主帧大世界玩法（<code>00_46_59</code>）：</strong>使用 <code>1024×4096 R16_TYPELESS</code>（纵向拼接 <strong>4 级 <code>1024×1024 D16</code></strong> 级联），全部经由 Meshlet 裁剪后以网格着色器提交：<span class="shader-tag">MS_VS_CascadeShadows_drawTexture</span>（259×）、角色预蒙皮阴影 <span class="shader-tag">MS_VS_CascadeShadows_PedTransformPreSkinD</span>（252×）、PN-Triangle 曲面细分阴影 <span class="shader-tag">MST_DS_CascadeShadows_PNTriTexture</span>（69×）、远景树木正交八面体阴影 <span class="shader-tag">VS_OctaWindOrtho</span>（29×）以及发丝专属阴影 <span class="shader-tag">PS_SmhCascadeShadow</span>（23×）。下方 <code>f022–f025</code> 完整展示了 4 级联由近及远覆盖“快艇与飞鸟 → 跨海大桥 → 海岸线树林 → 远景地形”的递增视野。</li>
+  <li><strong>过场近景特写（<code>00_39_24</code>）：</strong>一旦切入近景过场演出，引擎<strong>自动将 4 级 CSM 分辨率翻倍至 <code>2048×8192</code>（4× <code>2048×2048 D16</code>，总像素 4 倍！）</strong>，并且额外开辟<strong>两张独立的 <code>2048×2048 D16</code> 角色专用局部阴影图</strong>（<span class="shader-tag">MS_VS_LinearDepthPreSkin</span>）。见图 <code>f026</code>：整张 2K 阴影图只紧贴 Cal 的上半身、鸭舌帽与发丝边缘，赋予近景电影镜头发丝级锐利自阴影！</li>
+</ul>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 级联阴影图 Cascade 0（近景船体与飞鸟） · 1024×1024 裁剪自 1024×4096 D16" class="figure-open" data-figure="f022" style="aspect-ratio:1024/1024"><img alt="级联阴影图 Cascade 0（近景船体与飞鸟） · 1024×1024 裁剪自 1024×4096 D16" decoding="async" height="1024" loading="lazy" src="img/f022.webp" width="1024"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>级联阴影图 Cascade 0（近景船体与飞鸟） · 1024×1024 裁剪自 1024×4096 D16</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 级联阴影图 Cascade 1（中景快艇与跨海大桥） · 1024×1024 裁剪自 1024×4096 D16" class="figure-open" data-figure="f023" style="aspect-ratio:1024/1024"><img alt="级联阴影图 Cascade 1（中景快艇与跨海大桥） · 1024×1024 裁剪自 1024×4096 D16" decoding="async" height="1024" loading="lazy" src="img/f023.webp" width="1024"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>级联阴影图 Cascade 1（中景快艇与跨海大桥） · 1024×1024 裁剪自 1024×4096 D16</figcaption></figure></div>
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 级联阴影图 Cascade 2（海岸线与树林） · 1024×1024 裁剪自 1024×4096 D16" class="figure-open" data-figure="f024" style="aspect-ratio:1024/1024"><img alt="级联阴影图 Cascade 2（海岸线与树林） · 1024×1024 裁剪自 1024×4096 D16" decoding="async" height="1024" loading="lazy" src="img/f024.webp" width="1024"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>级联阴影图 Cascade 2（海岸线与树林） · 1024×1024 裁剪自 1024×4096 D16</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 级联阴影图 Cascade 3（远景大尺度地形） · 1024×1024 裁剪自 1024×4096 D16" class="figure-open" data-figure="f025" style="aspect-ratio:1024/1024"><img alt="级联阴影图 Cascade 3（远景大尺度地形） · 1024×1024 裁剪自 1024×4096 D16" decoding="async" height="1024" loading="lazy" src="img/f025.webp" width="1024"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>级联阴影图 Cascade 3（远景大尺度地形） · 1024×1024 裁剪自 1024×4096 D16</figcaption></figure></div>
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 过场辅帧角色专用局部阴影图（MS_VS_LinearDepthPreSkin） · 2048×2048 · D16" class="figure-open" data-figure="f026" style="aspect-ratio:1024/1024"><img alt="过场辅帧角色专用局部阴影图（MS_VS_LinearDepthPreSkin） · 2048×2048 · D16" decoding="async" height="1024" loading="lazy" src="img/f026.webp" width="1024"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>过场辅帧角色专用局部阴影图（MS_VS_LinearDepthPreSkin） · 2048×2048 · D16</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 过场辅帧升格 CSM Cascade 1（4×2048² 精阴影） · 2048×2048 裁剪自 2048×8192 D16" class="figure-open" data-figure="f027" style="aspect-ratio:1024/1024"><img alt="过场辅帧升格 CSM Cascade 1（4×2048² 精阴影） · 2048×2048 裁剪自 2048×8192 D16" decoding="async" height="1024" loading="lazy" src="img/f027.webp" width="1024"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>过场辅帧升格 CSM Cascade 1（4×2048² 精阴影） · 2048×2048 裁剪自 2048×8192 D16</figcaption></figure></div>
+
+<!-- STAGE 8 -->
+<h3 id="stage-08">8. 水面微几何、水下掩码与 64 变体 Tile 风化 [Compute / Graphics]</h3>
+<p><strong>事件 <code>exec#4340</code>（0.34 ms，28 次调用）与 <code>exec#4341</code>（0.21 ms，74 次调用）。</strong> 在进入全屏光照之前，引擎先光栅化水面几何并执行一项极其独特的 <strong>In-Place G-Buffer 风化改写（Tiled Weathering）</strong>：</p>
+<ul>
+  <li><strong>水体微几何与水下掩码：</strong><span class="shader-tag">water_micro_geom_renderer:CS_GenerateWaterPatchWritingJobs_WithLODStitching</span> 根据相机距离无缝拼接海洋网格块并光栅化出独立水面深度 <code>r13595</code>（<code>2560×1440 R32_FLOAT</code>，图 <code>f028</code>），再经 <span class="shader-tag">water_underwater_mask:CS_ClassifyTilesOptimised_v2</span> 对比“主深度 vs 水面深度”，输出覆盖全屏 <strong>48.7%</strong> 像素的水下掩码 <code>r25267</code>（图 <code>f029</code>，原始值 <code>0</code> 或 <code>1/255</code>）。</li>
+  <li><strong>64 变体 Tile 化风化（<code>weathering</code>）：</strong>紧接着 <span class="shader-tag">weathering:CS_ClassifyWeatheringTiles</span> 将屏幕划分为多个 Tile，依据每个 Tile 是否包含 <em>湿润（Wet） / 水下（Underwater） / 灰尘（Dust） / 皮肤（Skin） / 贴花（Decal）</em> 的组合，通过 <code>ExecuteIndirect</code> 精准派发 <strong>64 个特化组合着色器</strong>（<span class="shader-tag">PS_TiledWeathering_SpecialFeaturesEnabled_WEATHERING_TILETYPE_ID_*</span>），直接原地改写 G-Buffer MRT0–MRT3！对比图 <code>f010</code>（风化前）与图 <code>f030</code>（风化后），可以肉眼观察到船底吃水线与水下海床反照率被物理压暗（全屏均值由 <code>[0.207, 0.202, 0.159]</code> 降至 <code>[0.192, 0.187, 0.146]</code>），同时提升湿润表面光滑度。</li>
+</ul>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 水面微几何深度缓冲（water_micro_geom_renderer） · 2560×1440 · R32_FLOAT" class="figure-open" data-figure="f028" style="aspect-ratio:1600/900"><img alt="水面微几何深度缓冲（water_micro_geom_renderer） · 2560×1440 · R32_FLOAT" decoding="async" height="900" loading="lazy" src="img/f028.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>水面微几何深度缓冲（water_micro_geom_renderer） · 2560×1440 · R32_FLOAT</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 水下像素分类掩码（water_underwater_mask，覆盖 48.7% 像素） · 2560×1440 · R8_UNORM" class="figure-open" data-figure="f029" style="aspect-ratio:1600/900"><img alt="水下像素分类掩码（water_underwater_mask，覆盖 48.7% 像素） · 2560×1440 · R8_UNORM" decoding="async" height="900" loading="lazy" src="img/f029.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>水下像素分类掩码（water_underwater_mask，覆盖 48.7% 像素） · 2560×1440 · R8_UNORM</figcaption></figure></div>
+<figure class="texture-figure"><button aria-label="打开纹理预览: Tile 化风化润湿后 MRT0（PS_TiledWeathering_*，水下海床与船底显著压暗） · 2560×1440" class="figure-open" data-figure="f030" style="aspect-ratio:1600/900"><img alt="Tile 化风化润湿后 MRT0（PS_TiledWeathering_*，水下海床与船底显著压暗） · 2560×1440" decoding="async" height="900" loading="lazy" src="img/f030.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>Tile 化风化润湿后 MRT0（PS_TiledWeathering_*，水下海床与船底显著压暗） · 2560×1440</figcaption></figure>
+
+<!-- STAGE 9 -->
+<h3 id="stage-09">9. Tile 阴影掩码、多层级混合 GI 与 BentCones [Compute]</h3>
+<p><strong>事件 <code>exec#4343</code>（5.16 ms，213 次原生调用，全帧耗时占比最高 22.6%）。</strong> 这是 RAGE 9 光照前准备的核心引擎室，在单一大型批次内按精密依赖链依次完成三项重型计算：</p>
+
+<figure class="article-diagram">
+  <a aria-label="打开完整矢量图 · GTA 6 混合全局光照 GI 与三管线镜面反射架构图" href="diagrams/gta6-gi-reflections.svg" rel="noopener" target="_blank">
+    <img alt="GTA 6 混合全局光照 GI 与三管线镜面反射架构图" decoding="async" height="820" loading="lazy" src="diagrams/gta6-gi-reflections.svg" width="1440"/>
+  </a>
+  <figcaption>RAGE 9 混合全局光照（IrradianceCache + Primary + ScreenProbes + BentCones）与三套独立镜面反射（Opaque / Water / Alpha）完整数据流。<a href="diagrams/gta6-gi-reflections.svg" rel="noopener" target="_blank">打开完整矢量图 ↗</a></figcaption>
+</figure>
+
+<ul>
+  <li><strong>Tile 化混合阴影掩码（CSM + 远景光追阴影）：</strong><span class="shader-tag">cascadeshadows_classify:CS_ShadowTileClassify</span> 与 <span class="shader-tag">CS_ShadowTileBalanceRTCost</span> 先基于 MinMax 扩张后的 CSM 将屏幕分块，再派发 18 种特化 <span class="shader-tag">cascadeshadows_rendering:CS_ShadowRenderTiledCascades*</span>（<code>16×16</code> 线程组，DXIL 实证含 20,794 条指令与 90 次 <code>sampleLevel</code> 软阴影滤波），叠加 <span class="shader-tag">rtdirectionalshadows:CS_RTDistantShadowTrace32_Tiled</span> 远景光追阴影，输出 <code>2560×1440 R16</code> 阴影掩码（图 <code>f031</code>；在过场辅帧中还专门拆分出 <span class="shader-tag">CS_GenerateShadowMasks_HairOnly</span> 与 <span class="shader-tag">CS_GenerateShadowMasks_Checkerboard_NoHair</span> 以分别照顾发丝半透自阴影）。</li>
+  <li><strong>三层级混合全局光照（GI）：</strong>
+    <ol>
+      <li><strong>世界空间虚拟探针表：</strong><span class="shader-tag">indirect_light_probes:CS_Primary_*</span> 与 <span class="shader-tag">CS_IrradianceCache_*</span>（<code>CS_IrradianceCache_Shade</code> 单核高达 <strong>39,161 条 DXIL 指令</strong>、161 次纹理读取）在世界空间按需分配/排序/着色并积分球谐函数（SH），配合 <code>32×16×64</code> 透明体积探针（<code>CS_ShadeAlpha</code>）与 <code>LightMixer</code> 提供长距离多弹射间接光；</li>
+      <li><strong>屏幕空间探针（<code>ScreenProbes</code>）：</strong><span class="shader-tag">CS_ScreenProbes_ActivateProbes</span> 在屏幕表面布设自适应探针，经方向 RayBinning 后执行 <span class="shader-tag">CS_ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar</span>，随后做空间/Mip 滤波与 <span class="shader-tag">CS_ScreenProbes_TemporalResolve_ReflectiveCaustics</span>（实证支持<strong>反射焦散</strong>！）；</li>
+      <li><strong>屏幕空间弯曲锥体（<code>BentCones</code>）：</strong><span class="shader-tag">CS_ScreenSpaceBentConesCheckerboard</span> 棋盘格计算近距离高频遮蔽与弯曲法线方向，经两次反遮挡扩张输出 <code>2560×1440 RGBA8</code>（图 <code>f032</code>），消除探针漏光。</li>
+    </ol>
+  </li>
+</ul>
+
+<p>请特别留意图 <code>f033</code>（<code>indirect_gi_1</code>）：船体与海床区域的间接光完全可读，但因为本次 <code>VICTORY_BVH_BUILDER=0</code>，所有 BVH 二次弹射光线均走 <span class="shader-tag">CS_ScreenProbe_RayMiss</span> 回退天空，所以船舱阴影内亮度较低；同时<strong>上方大片天空区域呈现出水平条带状图形——这并非渲染错误，而是 Tile 化计算着色器主动跳过了所有天空像素，使该区域保留了 D3D12 Placed Resource 瞬态显存堆先前资源的残留数据</strong>！</p>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: Tile 化主方向光阴影掩码（CS_ShadowRenderTiledCascades） · 2560×1440 · R16_UNORM" class="figure-open" data-figure="f031" style="aspect-ratio:1600/900"><img alt="Tile 化主方向光阴影掩码（CS_ShadowRenderTiledCascades） · 2560×1440 · R16_UNORM" decoding="async" height="900" loading="lazy" src="img/f031.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>Tile 化主方向光阴影掩码（CS_ShadowRenderTiledCascades） · 2560×1440 · R16_UNORM</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 屏幕空间弯曲锥体遮蔽（CS_ScreenSpaceBentConesCheckerboard） · 2560×1440 · R8G8B8A8_UNORM" class="figure-open" data-figure="f032" style="aspect-ratio:1600/900"><img alt="屏幕空间弯曲锥体遮蔽（CS_ScreenSpaceBentConesCheckerboard） · 2560×1440 · R8G8B8A8_UNORM" decoding="async" height="900" loading="lazy" src="img/f032.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>屏幕空间弯曲锥体遮蔽（CS_ScreenSpaceBentConesCheckerboard） · 2560×1440 · R8G8B8A8_UNORM</figcaption></figure></div>
+<figure class="texture-figure"><button aria-label="打开纹理预览: ScreenProbes 间接漫反射（天空区可见瞬态堆别名残留，BVH 关闭故阴影侧偏暗） · 2560×1440 · R11G11B10_FLOAT" class="figure-open" data-figure="f033" style="aspect-ratio:1600/900"><img alt="ScreenProbes 间接漫反射（天空区可见瞬态堆别名残留，BVH 关闭故阴影侧偏暗） · 2560×1440 · R11G11B10_FLOAT" decoding="async" height="900" loading="lazy" src="img/f033.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>ScreenProbes 间接漫反射（天空区可见瞬态堆别名残留，BVH 关闭故阴影侧偏暗） · 2560×1440 · R11G11B10_FLOAT</figcaption></figure>
+
+<!-- STAGE 10 -->
+<h3 id="stage-10">10. 三套独立镜面反射：SSR 预追踪、光线分桶与降噪 [Compute]</h3>
+<p><strong>事件 <code>exec#4343</code>（不透明反射）、<code>exec#4357</code>（水面反射 0.58 ms）、<code>exec#4373</code>（半透明反射）。</strong> GTA 6 并未用一套粗糙的反射混用到底，而是为<strong>不透明表面（Opaque）、海洋水面（Water）、半透明玻璃（Alpha）</strong>各自独立运行了一套高度一致的“<strong>Hi-Z SSR 优先 → 光线预算裁剪 → 方向 RayBinning → Compute BVH 求交 + 材质 ShaderBinning → 时空降噪</strong>”混合管线：</p>
+<ol>
+  <li><span class="shader-tag">sr_tracing:CS_Tiling_Generate_{Opaque,Water,Alpha}</span> 剔除粗糙或无覆盖的 Tile；</li>
+  <li><span class="shader-tag">CS_RayPrePass_Opaque_SSR</span>（<code>8×8</code> 线程组，6,972 DXIL 指令）与 <span class="shader-tag">CS_RayPrePass_Water_SSR</span>（2,619 指令）先在屏幕 Hi-Z 深度上步进，屏幕内命中像素直接通过 <span class="shader-tag">CS_ResolveScreenSpace</span> 采样前帧屏幕辐亮度缓存，<strong>完全省去昂贵的 BVH 遍历</strong>；</li>
+  <li>仅对 SSR 脱靶像素执行 <span class="shader-tag">CS_RayBudgeting_Cull_RayBinning</span> 与 <span class="shader-tag">CS_GenerateRayBins</span>，将射线按方向聚类以提高 Wave 缓存命中率，再送入 <span class="shader-tag">CS_RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar</span>（24,408 条 DXIL 指令，<code>32×1×1</code> 线程组）追踪 BVH V-Buffer 并按材质分桶着色；</li>
+  <li>最后经 <span class="shader-tag">sr_denoising:CS_SpatialFilter</span> → <span class="shader-tag">CS_TemporalResolve2_{Opaque,Water}</span> → <span class="shader-tag">CS_BilateralBlur</span> → <span class="shader-tag">CS_UpdateHistory</span> 输出全分辨率打包反射历史（<code>r4416</code> <code>R32_UINT</code>）与半分辨率水面反射。</li>
+</ol>
+<p>本次关闭 BVH 后，我们在 <code>r4416</code> 中观察到船体控制台与人物衣物上仍存在清晰的 SSR 局部反射，而指向屏幕外与天空的像素则统一经 <span class="shader-tag">CS_DeferredFallbacksWater_SkyProbe</span> / <span class="shader-tag">CS_RayMiss</span> 降级至抛物面天空探针——这为“SSR 优先、HWRT 兜底”的混合分工提供了最直观的实证。</p>
+
+<!-- STAGE 11 -->
+<h3 id="stage-11">11. 160+ 特化材质 Tile 延迟 PBR 光照与半分辨率 SSS [Graphics]</h3>
+<p><strong>事件 <code>exec#4353</code>（0.86 ms，322 次原生调用）。</strong> 到这里，G-Buffer、Tile 风化、ShadowMask、ScreenProbes GI、BentCones 与镜面反射全部就位。RAGE 9 的延迟着色并未采用单一臃肿的 Uber-Shader，而是根据前面 <span class="shader-tag">tiled_lighting:CS_MaterialTiles</span> 生成的材质掩码，通过 <code>ExecuteIndirect</code> 一次性分桶派发超过 <strong>160 个特化 PBR 像素着色器变体</strong>（<code>VS_TiledLighting + GS + TL_PS_PBR_MATERIAL_*</code>）：</p>
+<ul>
+  <li><strong>基础材质家族：</strong><code>STANDARD</code>、<code>CLEARCOAT</code>（车漆/船壳清漆）、<code>ANISOTROPY</code>（拉丝金属/织物各向异性）、<code>IRIDESCENCE</code>（虹彩薄膜干涉）、<code>EMISSIVE</code>、<code>TRANSLUCENCY</code>（树叶透光）、<code>HAIR</code>（发丝双瓣高光）、<code>SHEEN</code>（织物绒面）、<code>GLINTS</code>（微表面闪烁）、<code>RETROREFLECTION</code>（路标逆反射）、<code>HAZE</code>、<code>DIFFRACTION</code> &amp; <code>RADIAL_DIFFRACTION</code>（衍射光栅）、<code>SKIN</code>（皮肤）、<code>EYE</code>（眼球角膜）、<code>TERRAIN_GLINTS</code>（沙滩微闪）与 <code>BLURTRANSMISSION</code>；</li>
+  <li><strong>状态正交乘积：</strong>每类材质均按 <code>{默认, WETNESS 湿润, UNDERWATER 水下} × {含太阳直射, NoDir 无直射光}</code> 拆分为独立精简着色器（例如我们对 <span class="shader-tag">TL_PS_PBR_MATERIAL_STANDARD_UNDERWATER</span> 反汇编发现其含 10,574 条指令、121 次纹理采样，专门处理水下焦散与光谱吸收）。</li>
+</ul>
+<p>紧随延迟 PBR 之后，<span class="shader-tag">subsurfacescatter:CS_SSSTileClassification</span> 依据 MRT3.G 皮肤掩码定位含皮肤像素的 Tile，在 <code>1280×720 RGBA16F</code>（4 级 Mip）半分辨率下执行 <span class="shader-tag">CS_SSSPrefilterHalf_MaterialTiles</span> 与 <span class="shader-tag">CS_SSSDilateHalf_MipMaps</span>，再通过 12 次 <span class="shader-tag">PS_SSSResolve</span> 回写至主场景 HDR 目标 <code>r13509</code>（<code>2560×1440 RGBA16F</code>）。对比主帧 <code>f034</code> 与过场辅帧 <code>f035</code>：此时所有不透明物体（包括海底海草与人物皮肤）已完成完整 PBR 光照，但水面尚未覆盖、天空仍是纯黑。</p>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: Tile 延迟 PBR 光照与 SSS 后 HDR 颜色（无水面与天空） · 2560×1440 · R16G16B16A16_FLOAT" class="figure-open" data-figure="f034" style="aspect-ratio:1600/900"><img alt="Tile 延迟 PBR 光照与 SSS 后 HDR 颜色（无水面与天空） · 2560×1440 · R16G16B16A16_FLOAT" decoding="async" height="900" loading="lazy" src="img/f034.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>Tile 延迟 PBR 光照与 SSS 后 HDR 颜色（无水面与天空） · 2560×1440 · R16G16B16A16_FLOAT</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 过场辅帧延迟 PBR 光照与皮肤 SSS 后 HDR 颜色（尚无海洋与透明酒瓶） · 2560×1440" class="figure-open" data-figure="f035" style="aspect-ratio:1600/900"><img alt="过场辅帧延迟 PBR 光照与皮肤 SSS 后 HDR 颜色（尚无海洋与透明酒瓶） · 2560×1440" decoding="async" height="900" loading="lazy" src="img/f035.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>过场辅帧延迟 PBR 光照与皮肤 SSS 后 HDR 颜色（尚无海洋与透明酒瓶） · 2560×1440</figcaption></figure></div>
+
+<!-- STAGE 12 -->
+<h3 id="stage-12">12. 水面法线解析、水下体积折射与延迟合成 [Compute / Graphics]</h3>
+<p><strong>事件 <code>exec#4355</code>（0.22 ms）、<code>exec#4357</code>（0.58 ms）、<code>exec#4366</code>（0.63 ms）、<code>exec#4371</code>（0.40 ms）。</strong> 这是整个莱奥尼达群岛画面“活过来”的决定性瞬间：</p>
+
+<figure class="article-diagram">
+  <a aria-label="打开完整矢量图 · GTA 6 双层海洋水体与体积云散射管线图" href="diagrams/gta6-water-volumetrics.svg" rel="noopener" target="_blank">
+    <img alt="GTA 6 双层海洋水体与体积云散射管线图" decoding="async" height="760" loading="lazy" src="diagrams/gta6-water-volumetrics.svg" width="1440"/>
+  </a>
+  <figcaption>双层物理海洋（FFT + PDE + 水下折射体积）与 32 类分桶体积云/物理大气管线完整流程。<a href="diagrams/gta6-water-volumetrics.svg" rel="noopener" target="_blank">打开完整矢量图 ↗</a></figcaption>
+</figure>
+
+<ol>
+  <li><strong>水面法线解析（<code>exec#4355</code>）：</strong><span class="shader-tag">VS_WaterResolveTiled | PS_ResolveWaterSurface</span>（DXIL 10,609 指令、111 次纹理采样）将深海 FFT 波浪、浅水 PDE 尾流与细节涟漪合成为一张 <code>2560×1440 RGBA8</code> 水面法线与粗糙度缓冲 <code>r25286</code>（图 <code>f036</code>，近处湍流细浪与远方涌浪过渡极为细腻）。</li>
+  <li><strong>独立水面反射（<code>exec#4357</code>）：</strong>基于 <code>r25286</code> 运行完整的 <code>Water_SSR</code> + <code>RayBinning</code> + <code>TemporalResolve2_Water</code> 水面反射链。</li>
+  <li><strong>水下折射体积散射（<code>exec#4366</code>）：</strong>先由 <span class="shader-tag">water_shading:CS_RefractionRayEstimation</span> 与双遍模糊估算折射射线方向，再按水面 Tile 派发 <span class="shader-tag">CS_TransmissionVolumetrics_Tiled</span> 与 <span class="shader-tag">CS_TransmissionVolumetrics_Tiled_LocalLights</span>，在 <code>1280×720 R11G11B10_FLOAT</code>（图 <code>f037</code>）上沿“水面深度 − 海底深度”物理积分海水对红光的强吸收与青绿色体散射（同样只在覆盖水面的下半屏 Tile 执行，上半屏天空保留瞬态堆别名）。</li>
+  <li><strong>延迟水面合成（<code>exec#4371</code>）：</strong>4 个变体 <span class="shader-tag">VS_WaterResolveTiled_Variant | PS_ResolveDeferred_0..3</span> 将已照亮的海底、青绿色水下体积折射、船尾泡沫与水面菲涅尔反射合成进主 HDR <code>r13509</code>（图 <code>f038</code>）。对比 <code>f034</code> 与 <code>f038</code>，整片清澈见底的佛罗里达礁岛碧绿海水瞬间呈现！</li>
+</ol>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 解析后的水面法线与参数缓冲（PS_ResolveWaterSurface） · 2560×1440 · R8G8B8A8_UNORM" class="figure-open" data-figure="f036" style="aspect-ratio:1600/900"><img alt="解析后的水面法线与参数缓冲（PS_ResolveWaterSurface） · 2560×1440 · R8G8B8A8_UNORM" decoding="async" height="900" loading="lazy" src="img/f036.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>解析后的水面法线与参数缓冲（PS_ResolveWaterSurface） · 2560×1440 · R8G8B8A8_UNORM</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 水下体积散射与折射透射（CS_TransmissionVolumetrics_Tiled） · 1280×720 · R11G11B10_FLOAT" class="figure-open" data-figure="f037" style="aspect-ratio:1280/720"><img alt="水下体积散射与折射透射（CS_TransmissionVolumetrics_Tiled） · 1280×720 · R11G11B10_FLOAT" decoding="async" height="720" loading="lazy" src="img/f037.webp" width="1280"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>水下体积散射与折射透射（CS_TransmissionVolumetrics_Tiled） · 1280×720 · R11G11B10_FLOAT</figcaption></figure></div>
+<figure class="texture-figure"><button aria-label="打开纹理预览: 海洋水面延迟合成后 HDR 场景颜色（PS_ResolveDeferred_0..3） · 2560×1440 · R16G16B16A16_FLOAT" class="figure-open" data-figure="f038" style="aspect-ratio:1600/900"><img alt="海洋水面延迟合成后 HDR 场景颜色（PS_ResolveDeferred_0..3） · 2560×1440 · R16G16B16A16_FLOAT" decoding="async" height="900" loading="lazy" src="img/f038.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>海洋水面延迟合成后 HDR 场景颜色（PS_ResolveDeferred_0..3） · 2560×1440 · R16G16B16A16_FLOAT</figcaption></figure>
+
+<!-- STAGE 13 -->
+<h3 id="stage-13">13. 32 类分桶体积云光线步进与前向透明折射 [Compute / Graphics]</h3>
+<p><strong>事件 <code>exec#4364</code>（3D 流体风场 0.07 ms）、<code>exec#4373</code>（3.23 ms，239 次调用，全帧第三重）、<code>exec#4375</code>（0.09 ms）。</strong> 紧接水面之后，引擎同步推进一套 <code>64×64×32 RGBA16F</code> 的 3D 欧拉流体风场（<span class="shader-tag">WindNew:CS_AdvectStep</span> + 10 次 <span class="shader-tag">CS_ProjectionIteration</span> 压力投影求解散度为零），并展开极其精密的体积云与前向透明渲染：</p>
+<ul>
+  <li><strong>精度体积 + 距离场空跳 + 32 类分桶步进：</strong><span class="shader-tag">scattering_transmittance_system:CS_GeneratePrecisionVolume</span> 在视锥内生成 <code>60×34×512 R16F</code> 云精度体积 <code>r13307</code>，紧接 <span class="shader-tag">CS_GeneratePrecisionVolumeDistanceField</span> 构建距离场实现大步长空跳（Empty Space Skipping）。随后 <span class="shader-tag">CS_ClassifyRayTiles</span> 将屏幕块按云层存在性、深度跨度与局部光散射需求分为 <strong>32 个独立类别</strong>，排序后间接派发 <span class="shader-tag">CS_Gather_Classified_0..31</span> 与 <span class="shader-tag">CS_GatherRaymarchedLocalLightsClassified0..31</span>，同步结合 <code>160×90×68</code> Froxel 体积雾，输出 <code>480×270 RGBA16F</code> 体积云散射色（图 <code>f039</code>）与 <code>960×540 R10G10B10A2_UNORM</code> 高锐度大气透射率遮罩（图 <code>f040</code>）。</li>
+  <li><strong>前向透明与折射玻璃（<code>PS_AlphaTransmission</code>）：</strong>所有前向玻璃、车窗、挡风玻璃、水花粒子（<span class="shader-tag">ptfx_VS | ptfx_PS</span>）先跑 <span class="shader-tag">PS_AlphaPrepass</span> 写入独立透明深度，经由第 3 套镜面反射管线 <span class="shader-tag">CS_RayPrePass_Alpha</span> 和五步高斯模糊+时序降噪链（<span class="shader-tag">alphaResolve:CS_AlphaTransmissionBlurGaussianX/Y</span> + <span class="shader-tag">CS_AlphaTransmissionDenoise</span>），最后以 <span class="shader-tag">PS_AlphaTransmission</span>（DXIL 2,765 指令、27 次纹理读取）折射背景并叠加高光反射。对比主帧 <code>f041</code> 与过场辅帧 <code>f042</code>（注意 Cal 手中的爱国者啤酒瓶、快艇挡风玻璃与背景蓝天白云均在这一阶段合入 HDR！）。</li>
+</ul>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 低分辨率体积云与大气散射光线步进结果 · 480×270 · R16G16B16A16_FLOAT" class="figure-open" data-figure="f039" style="aspect-ratio:512/288"><img alt="低分辨率体积云与大气散射光线步进结果 · 480×270 · R16G16B16A16_FLOAT" decoding="async" height="288" loading="lazy" src="img/f039.webp" width="512"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>低分辨率体积云与大气散射光线步进结果 · 480×270 · R16G16B16A16_FLOAT</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 体积云与大气透射率遮罩 · 960×540 · R10G10B10A2_UNORM" class="figure-open" data-figure="f040" style="aspect-ratio:960/540"><img alt="体积云与大气透射率遮罩 · 960×540 · R10G10B10A2_UNORM" decoding="async" height="540" loading="lazy" src="img/f040.webp" width="960"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>体积云与大气透射率遮罩 · 960×540 · R10G10B10A2_UNORM</figcaption></figure></div>
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 体积云、物理天空与前向透明合成后 HDR 场景颜色 · 2560×1440 · R16G16B16A16_FLOAT" class="figure-open" data-figure="f041" style="aspect-ratio:1600/900"><img alt="体积云、物理天空与前向透明合成后 HDR 场景颜色 · 2560×1440 · R16G16B16A16_FLOAT" decoding="async" height="900" loading="lazy" src="img/f041.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>体积云、物理天空与前向透明合成后 HDR 场景颜色 · 2560×1440 · R16G16B16A16_FLOAT</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 过场辅帧透明玻璃与水面合成后 HDR 颜色（PS_AlphaTransmission） · 2560×1440" class="figure-open" data-figure="f042" style="aspect-ratio:1600/900"><img alt="过场辅帧透明玻璃与水面合成后 HDR 颜色（PS_AlphaTransmission） · 2560×1440" decoding="async" height="900" loading="lazy" src="img/f042.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>过场辅帧透明玻璃与水面合成后 HDR 颜色（PS_AlphaTransmission） · 2560×1440</figcaption></figure></div>
+
+<!-- STAGE 14 -->
+<h3 id="stage-14">14. TAA2 时序抗锯齿、自动对焦景深与地平线热浪 [Compute / Graphics]</h3>
+<p><strong>事件 <code>exec#4376</code>（1.12 ms，41 次原生调用）。</strong> 进入后处理前段，引擎首先烘焙 <code>64×64×64 RGBA16F</code> 的 ACES 准对数色域压缩 LUT（<span class="shader-tag">postfx_aces:CS_BakeACESWithGamutCompressLUT_QuasiLogShaper</span>），随后并行串起四条电影级画面稳定与光学特效链：</p>
+<ul>
+  <li><strong>TAA 前置反遮挡与着色变化追踪：</strong><span class="shader-tag">TAA_Utilities:CS_ReconstructSurfaces</span>、<span class="shader-tag">CS_Disocclusion</span> 与 <span class="shader-tag">CS_ComputeShadingChange</span> 检测新暴露像素与光照突变，避免鬼影拖尾；</li>
+  <li><strong>自动对焦与 Tile 化景深（<code>Autofocus</code> + <code>DepthOfField</code>）：</strong>两级深度扫描计算镜头对焦平面（<code>1×1</code> 参数缓冲），经 <code>8×8</code> 与 <code>3×3</code> Tile 弥散圆（CoC）分类后执行 <span class="shader-tag">CS_PrefilterBoundaryColor</span> 与 <span class="shader-tag">CS_MainBlur</span>；</li>
+  <li><strong>佛罗里达高温热浪折射（<code>HeatHaze</code>）：</strong>我们在启动参数中还原了原生热浪 Pass——<span class="shader-tag">PS_HeatHaze</span> 与 <span class="shader-tag">PS_HeatHazeDilate</span> 在 <code>320×180</code> 生成远景热空气上升折射扰动场（图 <code>f043</code>，沿远方阳光海岸线清晰可见红色热浪羽流！），随后与扩散层级融合；</li>
+  <li><strong>TAA2 时序抗锯齿解析：</strong><span class="shader-tag">TAA2:CS_TAA2_Resolve</span>（<code>8×8</code> 线程组，4,037 DXIL 指令，32 次纹理读取）在 <code>2560×1440 RGBA16F</code> 下完成主场景时序稳定（图 <code>f044</code>），末尾追加 <span class="shader-tag">VS_TiledHairBlur | PS_SingleDrawBlurLow</span> 对高频发丝边缘做轻微柔化。</li>
+</ul>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: 地平线热浪折射扰动场（PS_HeatHaze） · 320×180 · R8G8B8A8_UNORM" class="figure-open" data-figure="f043" style="aspect-ratio:512/288"><img alt="地平线热浪折射扰动场（PS_HeatHaze） · 320×180 · R8G8B8A8_UNORM" decoding="async" height="288" loading="lazy" src="img/f043.webp" width="512"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>地平线热浪折射扰动场（PS_HeatHaze） · 320×180 · R8G8B8A8_UNORM</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: TAA2 时序抗锯齿与景深/毛发滤波后 HDR 颜色（CS_TAA2_Resolve） · 2560×1440 · R16G16B16A16_FLOAT" class="figure-open" data-figure="f044" style="aspect-ratio:1600/900"><img alt="TAA2 时序抗锯齿与景深/毛发滤波后 HDR 颜色（CS_TAA2_Resolve） · 2560×1440 · R16G16B16A16_FLOAT" decoding="async" height="900" loading="lazy" src="img/f044.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>TAA2 时序抗锯齿与景深/毛发滤波后 HDR 颜色（CS_TAA2_Resolve） · 2560×1440 · R16G16B16A16_FLOAT</figcaption></figure></div>
+
+<!-- STAGE 15 -->
+<h3 id="stage-15">15. 运动模糊、深度加权曝光、Bloom、镜头炫光与双边色调映射 [Compute / Graphics]</h3>
+<p><strong>事件 <code>exec#4381</code> 前中段（整批总计 1.16 ms，156 次原生调用）。</strong> 这一阶段把高动态范围物理辐亮度（主帧峰值太阳亮斑高达 <code>60,400</code>！）精密压入显示色域：</p>
+<ul>
+  <li><strong>速度邻域扩张运动模糊（<code>MotionBlur</code>）：</strong><span class="shader-tag">MotionBlur:CS_MotionBlurDownSampleWithVBD</span>（Velocity Buffer Dilation）→ <span class="shader-tag">PS_MotionBlurProcessNeighborhood</span> → <span class="shader-tag">PS_MotionBlurLowRes</span>。值得注意：我们在过场辅帧 <code>00_39_24</code> 中同样追踪到完整的 <code>MotionBlur</code> 管线执行，证实 GTA 6 的运动模糊覆盖角色与镜头运动，并非仅限高速载具驾驶。</li>
+  <li><strong>深度加权直方图自动曝光（<code>avgLuminanceCompute</code>）：</strong>执行 <span class="shader-tag">ComputeSceneHistogramDepthWeightedCS</span> 与 <span class="shader-tag">ComputeAverageDepthWeightedLuminanceFromHistogramCS</span>，按像素深度对画面亮度直方图加权，避免耀眼太阳或近景暗物导致曝光剧烈跳变。</li>
+  <li><strong>Karis + 光学掩码 + 时序历史 Bloom：</strong>从 <code>1280×720</code> 逐级 Karis 加权防闪烁降采样至 <code>10×5</code>，融合光学散射掩码（<span class="shader-tag">CS_BloomDownsampleKarisWithOpticalMask</span>）与上一帧时序历史（<span class="shader-tag">CS_BloomDownsampleKarisTAAHistory</span>）抑制细亮点闪烁，再经 7 次 <span class="shader-tag">PS_UpSampleBloomFilterBlend</span> 回到 <code>1280×720 R11G11B10_FLOAT</code>（图 <code>f045</code>）。</li>
+  <li><strong>物理扫描镜头炫光（<code>lens_flares</code>）：</strong><span class="shader-tag">CS_GeneratePowerOfTwoMips</span> 生成 2 次幂亮度链，<span class="shader-tag">CS_ScanMip3</span> 自动扫描画面中的强光源位置并在 <code>640×360</code> 合成星芒与彩虹色散鬼影（图 <code>f046</code>，可见直射太阳衍生的清晰星芒与多阶色散光斑！）。</li>
+  <li><strong>局部双边网格 + 33³ 3D LUT 色调映射：</strong>结合 <code>40×23×32</code> <code>BilateralGrid</code> 局部对比度保留与 <code>33×33×33</code> 电影级调色 LUT，由 <span class="shader-tag">PS_CompositeNMB</span> 输出 10-bit <code>2560×1440 R10G10B10A2_UNORM</code> LDR 画面（图 <code>f047</code>），再经 5 级高斯金字塔分析/合成做局部细节对比度微调。</li>
+</ul>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: Karis + 光学掩码 + 时序历史 Bloom 合成缓冲 · 1280×720 · R11G11B10_FLOAT" class="figure-open" data-figure="f045" style="aspect-ratio:1280/720"><img alt="Karis + 光学掩码 + 时序历史 Bloom 合成缓冲 · 1280×720 · R11G11B10_FLOAT" decoding="async" height="720" loading="lazy" src="img/f045.webp" width="1280"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>Karis + 光学掩码 + 时序历史 Bloom 合成缓冲 · 1280×720 · R11G11B10_FLOAT</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 光学镜头炫光与色散鬼影（lens_flares） · 640×360 · R11G11B10_FLOAT" class="figure-open" data-figure="f046" style="aspect-ratio:640/360"><img alt="光学镜头炫光与色散鬼影（lens_flares） · 640×360 · R11G11B10_FLOAT" decoding="async" height="360" loading="lazy" src="img/f046.webp" width="640"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>光学镜头炫光与色散鬼影（lens_flares） · 640×360 · R11G11B10_FLOAT</figcaption></figure></div>
+<figure class="texture-figure"><button aria-label="打开纹理预览: ACES + 局部双边网格色调映射与 33³ 调色后 LDR · 2560×1440 · R10G10B10A2_UNORM" class="figure-open" data-figure="f047" style="aspect-ratio:1600/900"><img alt="ACES + 局部双边网格色调映射与 33³ 调色后 LDR · 2560×1440 · R10G10B10A2_UNORM" decoding="async" height="900" loading="lazy" src="img/f047.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>ACES + 局部双边网格色调映射与 33³ 调色后 LDR · 2560×1440 · R10G10B10A2_UNORM</figcaption></figure>
+
+<!-- STAGE 16 -->
+<h3 id="stage-16">16. 5-Tap Catmull-Rom 升采样、3D 小地图与 4K HUD 呈现 [Graphics]</h3>
+<p><strong>事件 <code>exec#4381</code> 尾段 → <code>IDXGISwapChain::Present</code>。</strong> 到了整帧最令人拍案叫绝的收尾——原版主机 <strong>Renderer 6（TAA2）</strong> 如何把 <code>2560×1440</code> LDR 干净无损地送上 <code>3840×2160</code> 4K 屏幕？</p>
+<p>我们直接通读了仅 431 行的 <span class="shader-tag">PS_TAA2_SpatialUpscaleWithDithering</span> 完整 DXIL 反汇编，100% 实证其内部算法由精准的两步构成：</p>
+<ol>
+  <li><strong>5-Tap 优化 Catmull-Rom 双三次空间升采样（每轴 1.5×）：</strong>利用硬件双线性采样将 16-tap Bicubic 折叠为十字形 5 次 <code>SampleLevel</code>（中心 1 次 + 上下左右 4 次，系数满足 <span class="math" data-display="false">w_0(f)=-\tfrac{1}{2}f+f^2-\tfrac{1}{2}f^3,\; w_1(f)=1-\tfrac{5}{2}f^2+\tfrac{3}{2}f^3</span> 并归一化），在极低带宽下提供远超双线性插值的边缘锐度且无过度振铃；</li>
+  <li><strong>时序 64×64×32 蓝噪声抖动（Blue Noise Dithering）：</strong>通过 <code>(x &amp; 63, y &amp; 63, frame &amp; 31)</code> 查表 <code>Texture2DArray</code>，经 <code>FMad(v, 2.0, -1.0)</code> 映射到 <span class="math" data-display="false">[-1, 1]</span> 后叠加至 RGB 通道，彻底消除夕阳与海面大面积渐变色带！</li>
+</ol>
+<p>完成场景升采样之后，引擎在<strong>原生 4K 分辨率下</strong>单独绘制界面，确保文字与小地图丝毫不经受超分模糊：</p>
+<ul>
+  <li><strong>Mesh Shader 矢量 3D 小地图：</strong>使用 16 次 <span class="shader-tag">MSNC_VS_TransformUnlit | PS_MinimapDraw</span> 与 9 次 <span class="shader-tag">PS_MinimapWaterDraw</span> 将矢量路网、水体与方向图标直接光栅化至 <code>994×624 B8G8R8A8_UNORM</code>（图 <code>f048</code>）；</li>
+  <li><strong>原生 4K HUD 与中文字幕层：</strong>将小地图、雷达图标与高清中文字幕绘制至 <code>3840×2160 RGBA8</code> 透明图层（图 <code>f049</code>），最后执行预乘 Alpha 合成（<span class="shader-tag">VS_Transform | PS:default_ps_tex</span>）呈现至最终 SwapChain（回到文首图 <code>f000</code>）。</li>
+</ul>
+
+<div class="figure-grid-2"><figure class="texture-figure"><button aria-label="打开纹理预览: Mesh Shader 矢量 3D 小地图（MSNC_VS_TransformUnlit + PS_MinimapDraw） · 994×624 · B8G8R8A8_UNORM" class="figure-open" data-figure="f048" style="aspect-ratio:994/624"><img alt="Mesh Shader 矢量 3D 小地图（MSNC_VS_TransformUnlit + PS_MinimapDraw） · 994×624 · B8G8R8A8_UNORM" decoding="async" height="624" loading="lazy" src="img/f048.webp" width="994"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>Mesh Shader 矢量 3D 小地图（MSNC_VS_TransformUnlit + PS_MinimapDraw） · 994×624 · B8G8R8A8_UNORM</figcaption></figure><figure class="texture-figure"><button aria-label="打开纹理预览: 原生 4K 界面与字幕合成层（在 5-tap Catmull-Rom 升采样后叠加） · 3840×2160 · R8G8B8A8_UNORM" class="figure-open" data-figure="f049" style="aspect-ratio:1600/900"><img alt="原生 4K 界面与字幕合成层（在 5-tap Catmull-Rom 升采样后叠加） · 3840×2160 · R8G8B8A8_UNORM" decoding="async" height="900" loading="lazy" src="img/f049.webp" width="1600"/><span aria-hidden="true" class="expand-icon">⤢</span></button><figcaption>原生 4K 界面与字幕合成层（在 5-tap Catmull-Rom 升采样后叠加） · 3840×2160 · R8G8B8A8_UNORM</figcaption></figure></div>
+
+<!-- ==================== LIFE OF A FRAME ==================== -->
+<h2 id="life-of-frame">Life of a Frame｜整帧核心资源生命周期</h2>
+<p>沿着 D3D12 资源 ID 与显存状态转换（<code>Barrier</code>）追踪整帧，可以清晰看到 RAGE 9 的 FrameGraph（Transient Resource Overlap）如何严密编排显存生命周期：</p>
+
+<div class="table-scroll"><table>
+<thead>
+<tr><th>核心资源</th><th>规格与格式</th><th>诞生阶段（首次写入）</th><th>主要消费者</th><th>复用 / 终结特征</th></tr>
+</thead>
+<tbody>
+<tr><td><code>r11096</code> 主深度/模板</td><td><code>2560×1440 D32_FLOAT_S8X24</code></td><td>01 Z-Prepass (<code>#4281</code>)</td><td>04 G-Buffer · 06 Hair/Decal · 08 WaterMask · 09 GI/Shadow · 11 PBR · 13 Clouds · 14 TAA2/DoF</td><td>贯穿全帧的绝对骨架，全程保活</td></tr>
+<tr><td><code>r12083</code> Hi-Z 深度金字塔</td><td><code>1024×512 m10 R32_FLOAT</code></td><td>01 Z-Prepass (<code>#4281</code>)</td><td>01 Meshlet 遮挡裁剪 · 04 二次构建 (<code>#4310</code>) · 10 SSR 预追踪</td><td>帧内更新两次（预深度后 + G-Buffer 后）</td></tr>
+<tr><td><code>r12063..r11095</code> G-Buffer</td><td>4× <code>2560×1440 RGBA8</code></td><td>04 G-Buffer (<code>#4311</code>)</td><td>06 Hair/Decal 覆写 · 08 Tile 风化原地修改 · 09 GI/SSR · 11 延迟 PBR</td><td>阶段 11 结束后即可释放给后处理瞬态堆复用</td></tr>
+<tr><td><code>r12054</code> 运动矢量</td><td><code>2560×1440 R16G16_FLOAT</code></td><td>04 G-Buffer (<code>#4311</code>)</td><td>06 VelocityFill 补全 · 09 ScreenProbes 时序 · 10 SSR 历史 · 14 TAA2 · 15 MotionBlur</td><td>连接所有时序算法的核心枢纽</td></tr>
+<tr><td><code>r14582</code> 级联阴影图集</td><td><code>1024×4096 D16</code> (过场 <code>2048×8192</code>)</td><td>07 CSM (<code>#4334</code>)</td><td>09 MinMax 扩张 + Tile 阴影掩码 + 体积雾/云阴影</td><td>过场自动切换 4× 像素预算 + 独立 2K 角色阴影</td></tr>
+<tr><td><code>r13500/501/518</code> / <code>r25309</code></td><td><code>R11G11B10_FLOAT</code> 瞬态缓冲</td><td>09 ScreenProbes / 12 水下体积</td><td>11 延迟 PBR / 12 水面延迟合成</td><td><strong>Placed Heap 内存别名</strong>：未覆盖天空 Tile 跳过写入，直接可见前序资源残留</td></tr>
+<tr><td><code>r13509</code> 主场景 HDR</td><td><code>2560×1440 RGBA16F</code></td><td>11 延迟 PBR (<code>#4353</code>)</td><td>11 SSS → 12 水面合成 → 13 体积云/透明 → 14 TAA2/DoF 输入</td><td>逐层叠加演进：黑天无水 → 碧绿海水 → 云天透明 → 抗锯齿稳定</td></tr>
+<tr><td><code>LDR 1440p</code> → <code>4K Final</code></td><td><code>R10G10B10A2</code> → <code>3840×2160 RGBA8</code></td><td>15 色调映射 (<code>#4381</code>)</td><td>16 5-Tap Catmull-Rom 升采样 → 叠合 4K HUD → Present</td><td>场景在 1440p 完成调色后升采样，UI 始终保持原生 4K 锐度</td></tr>
+</tbody>
+</table></div>
+
+<!-- ==================== ENGINE OBSERVATIONS ==================== -->
+<h2 id="observations">Engine General Observations｜RAGE 9 贯穿整帧的五大工程设计</h2>
+
+<h3>1. 极致“分桶特化（Classification + Indirect Dispatch）”消灭 Wave 发散</h3>
+<p>无论是 <strong>64 变体 Tile 风化</strong>（<code>weathering</code>）、<strong>160+ 特化材质延迟 PBR</strong>（<code>TL_PS_PBR_MATERIAL_*</code>）、<strong>32 类体积云光线步进</strong>（<code>CS_Gather_Classified_0..31</code>），还是光追后的 <strong>RayBinning + ShaderBinning</strong>，RAGE 9 几乎在所有高算力阶段都贯彻同一套铁律：先跑一个轻量 Compute 分类着色器统计每个 Tile 或射线的精确特征，再通过 <code>ExecuteIndirect</code> 派发只含必要分支的精简特化着色器。这大幅压低了 VGPR 寄存器占用、极大提升了 RDNA2 的 Wave Occupancy。</p>
+
+<h3>2. 彻底的 GPU-Driven Meshlet 管线与零遗留混合过渡</h3>
+<p>主帧 3,708 次、辅帧 4,730 次 <code>ExecuteIndirect</code> 证明几何裁剪、LOD 选择、细分块偏移计算甚至阴影投射均已全权下放给 GPU。同时 RAGE 9 对不同资产采取务实的混合几何策略：近中景主体走 <code>128V/128P</code> Mesh Shader，复杂地表走计算+网格曲面细分（<code>MST_DS_*</code>），细密发丝走 <code>R32G32_UINT</code> V-Buffer，而远方树林继续用极低开销的八面体风动公告板（<code>OctaSLODWind</code>）保持高帧率。</p>
+
+<h3>3. 不依赖 DXR API 的深度定制硬件光追 + SSR 混合架构</h3>
+<p>RAGE 9 完全绕开 D3D12 DXR 状态对象，直接在 Compute Shader 中通过原始虚拟地址调度硬件 BVH 遍历指令，使其得以无缝串联 <code>ScreenProbes</code>、世界空间 <code>IrradianceCache</code>、远景光追阴影以及 Opaque/Water/Alpha 三套反射管线。而 <code>SSR PrePass → RayBudgeting → BVH</code> 的混合设计，确保了在主机有限的光追预算下把每一条硬件射线都花在屏幕空间无法覆盖的刀刃上。</p>
+
+<h3>4. 时序累积与多尺度缓存贯穿几乎所有图形子系统</h3>
+<p>时间信息绝不仅仅存在于最后的 <code>TAA2</code>：<code>ScreenProbes</code> 拥有带反射焦散的时序解析、三套镜面反射拥有独立的 <code>TemporalResolve2</code> 与历史缓冲、云层多重散射采用 <code>TimeSliced</code> 时间片摊销更新、水下体积散射有 <code>TransmissionVolumetricsTemporal</code>、连 <code>Bloom</code> 都引入了 <code>TAAHistory</code> 抑制高光闪烁。整帧画面质量建立在多条精密耦合的时空滤波链之上。</p>
+
+<h3>5. 动态情境预算调度（实机玩法 vs 过场演出）</h3>
+<p>通过对比 <code>00_46_59</code> 与 <code>00_39_24</code> 两帧，我们抓到了 RAGE 9 在运行时自动重配 GPU 预算的铁证：进入电影化近景过场时，无需切换渲染器即可动态将 4 级 CSM 从 <code>4×1024²</code> 升格为 <code>4×2048²</code>，并追加两张 <code>2048×2048</code> 角色面部/发丝专属阴影图与独立发丝 ShadowMask 分支，把原本花在广阔海面模拟上的算力精准倾斜到近景角色表现上。</p>
+
+<!-- ==================== METHODOLOGY ==================== -->
+<h2 id="methodology">Methodology｜数据采集与验证方法简述</h2>
+<p>由于两帧 4 GB+ 截帧无法直接从 Nsight CLI 导出完整 JSON 元数据，我们编写并编译了基于 COM VTable Hook 的轻量级 C++ 探针（<code>d3d12_probe.dll</code>），挂载于 <code>ngfx-replay.exe</code> 实现两遍无损提取：第一遍完整记录全部 <code>ExecuteCommandLists</code> 命令流、硬件 GPU Timestamp、资源创建属性与 1,294/1,380 份 DXIL 字节码；第二遍按确定性原生提交序号在关键 Barrier 后通过 <code>CopyTextureRegion</code> 将 47 组原生 GPU 纹理逐比特回读至主机内存，切分为 512×512 Brotli 压缩块供本站交互式纹理查看器实时解码。着色器命名通过解包 <code>shaders.rpf</code> 全部 26,503 份 <code>SGD5</code> 容器并对照 <code>VIctory</code> 本地转译缓存哈希精确还原，全程无任何猜测或外推。</p>
+
+<footer class="article-footer">
+  <i></i>
+  <span>BEHIND THE FRAME / GTA 6 · RAGE 9 (XSX PORT ANALYSIS)</span>
+  <a href="#top">回到帧首 ↑</a>
+</footer>
+</main>
+
+<!-- ==================== FLOATING FRAME MAP ==================== -->
+<aside id="frame-map" aria-label="当前阅读位置与渲染流程">
+  <div class="flow-heading">
+    <span>IN THE PIPELINE</span>
+    <button id="flow-close" type="button" aria-label="关闭流程导航">×</button>
+  </div>
+  <div class="flow-location">
+    <span id="flow-group">导读与回顾</span>
+    <strong id="flow-current">全帧概览</strong>
+    <p id="flow-section"></p>
+  </div>
+  <nav class="flow-stages" aria-label="渲染流程阶段"><div class="flow-group"><p class="flow-group-name">准备与模拟</p><a class="flow-node" data-flow-stage="1" href="#stage-01" title="1. Z-Prepass、GPU 裁剪与 Hi-Z 金字塔 [Graphics / Compute]"><span class="flow-number">01</span><span>Z-Prepass · Hi-Z</span></a><a class="flow-node" data-flow-stage="2" href="#stage-02" title="2. 双层物理海洋模拟：深海 FFT 与浅水 PDE [Compute / Graphics]"><span class="flow-number">02</span><span>双层海洋模拟</span></a><a class="flow-node" data-flow-stage="3" href="#stage-03" title="3. 大气查找表、云密度场、角色计算图与发丝物理 [Compute]"><span class="flow-number">03</span><span>大气 · 云图 · 发丝</span></a></div><div class="flow-group"><p class="flow-group-name">几何与阴影</p><a class="flow-node" data-flow-stage="4" href="#stage-04" title="4. 主延迟 G-Buffer：Mesh Shader 与五附件布局 [Graphics]"><span class="flow-number">04</span><span>主 G-Buffer</span></a><a class="flow-node flow-nested" data-flow-stage="5" href="#stage-05" title="5. 地形虚拟纹理（Virtual Texture）缓存与反馈 [G-Buffer 内]"><span class="flow-number">05</span><span>地形虚拟纹理<small>G-Buffer 内</small></span></a><a class="flow-node" data-flow-stage="6" href="#stage-06" title="6. 发丝与投射贴花 V-Buffer 延迟解析 [Graphics / Compute]"><span class="flow-number">06</span><span>发丝 · 贴花 V-Buffer</span></a><a class="flow-node" data-flow-stage="7" href="#stage-07" title="7. 级联阴影图集（CSM）与过场动态升格 [Graphics]"><span class="flow-number">07</span><span>级联阴影图集</span></a></div><div class="flow-group"><p class="flow-group-name">风化与混合光追</p><a class="flow-node" data-flow-stage="8" href="#stage-08" title="8. 水面微几何、水下掩码与 64 变体 Tile 风化 [Compute / Graphics]"><span class="flow-number">08</span><span>水面微几何 · 风化</span></a><a class="flow-node" data-flow-stage="9" href="#stage-09" title="9. Tile 阴影掩码、多层级混合 GI 与 BentCones [Compute]"><span class="flow-number">09</span><span>阴影掩码 · 混合 GI</span></a><a class="flow-node" data-flow-stage="10" href="#stage-10" title="10. 三套独立镜面反射：SSR 预追踪、光线分桶与降噪 [Compute]"><span class="flow-number">10</span><span>三管线镜面反射</span></a></div><div class="flow-group"><p class="flow-group-name">着色 · 水体 · 云</p><a class="flow-node" data-flow-stage="11" href="#stage-11" title="11. 160+ 特化材质 Tile 延迟 PBR 光照与半分辨率 SSS [Graphics]"><span class="flow-number">11</span><span>延迟 PBR · 皮肤 SSS</span></a><a class="flow-node" data-flow-stage="12" href="#stage-12" title="12. 水面法线解析、水下体积折射与延迟合成 [Compute / Graphics]"><span class="flow-number">12</span><span>水面解析 · 水下体积</span></a><a class="flow-node" data-flow-stage="13" href="#stage-13" title="13. 32 类分桶体积云光线步进与前向透明折射 [Compute / Graphics]"><span class="flow-number">13</span><span>体积云 · 玻璃透明</span></a></div><div class="flow-group"><p class="flow-group-name">时序与 4K 输出</p><a class="flow-node" data-flow-stage="14" href="#stage-14" title="14. TAA2 时序抗锯齿、自动对焦景深与地平线热浪 [Compute / Graphics]"><span class="flow-number">14</span><span>TAA2 · 景深 · 热浪</span></a><a class="flow-node" data-flow-stage="15" href="#stage-15" title="15. 运动模糊、深度加权曝光、Bloom、镜头炫光与双边色调映射 [Compute / Graphics]"><span class="flow-number">15</span><span>运动模糊 · Bloom · 调色</span></a><a class="flow-node" data-flow-stage="16" href="#stage-16" title="16. 5-Tap Catmull-Rom 升采样、3D 小地图与 4K HUD 呈现 [Graphics]"><span class="flow-number">16</span><span>5-Tap 升采样 · 4K HUD</span></a></div></nav>
+  <a class="flow-overview" href="#framegraph">查看完整 FrameGraph ↗</a>
+</aside>
+<button id="flow-toggle" type="button" aria-controls="frame-map" aria-expanded="false">
+  <span>流程定位</span><b>全帧概览</b><span aria-hidden="true">↗</span>
+</button>
+</div>
+
+<!-- ==================== INTERACTIVE GPU TEXTURE VIEWER ==================== -->
+<dialog id="texture-viewer" aria-labelledby="viewer-title">
+  <div class="viewer-shell">
+    <header class="viewer-header">
+      <div><span class="eyebrow">GPU TEXTURE INSPECTOR</span><h2 id="viewer-title">纹理预览</h2><p id="viewer-meta"></p></div>
+      <button id="viewer-close" class="icon-button" aria-label="关闭预览">✕</button>
+    </header>
+    <div class="viewer-main">
+      <div class="viewport-wrap">
+        <div id="texture-viewport" tabindex="0" aria-label="纹理视图">
+          <img id="viewer-preview" alt="" hidden>
+          <canvas id="texture-canvas"></canvas>
+          <div id="pixel-cross"></div>
+          <div id="load-status" role="status"></div>
+        </div>
+        <div class="viewport-bar">
+          <div class="zoom-controls">
+            <button id="zoom-out" aria-label="缩小">−</button>
+            <output id="zoom-value">100%</output>
+            <button id="zoom-in" aria-label="放大">+</button>
+            <button id="zoom-fit">适应</button>
+            <button id="zoom-actual">1:1</button>
+            <button id="zoom-all">完整纹理</button>
+          </div>
+          <label class="flip-control"><input type="checkbox" id="flip-y">翻转 Y</label>
+        </div>
+      </div>
+      <aside class="viewer-controls">
+        <div class="control-group"><label for="source-select">资源</label><select id="source-select"></select></div>
+        <div class="subresource-grid">
+          <div class="control-group"><label for="mip-select">Mip</label><select id="mip-select"></select></div>
+          <div class="control-group" id="layer-group"><label for="layer-select">Array Layer</label><select id="layer-select"></select></div>
+        </div>
+        <div class="control-group" id="slice-group">
+          <div class="control-label"><label for="slice-range">Z Slice</label><input id="slice-value" type="number" min="0" value="0" aria-label="Z 切片数值"></div>
+          <input id="slice-range" type="range" min="0" max="127" step="1" value="64">
+        </div>
+        <div class="control-group"><span class="control-label">通道</span><div id="channel-controls" class="channel-controls" role="group" aria-label="颜色通道"></div></div>
+        <div class="control-group"><label for="display-mode">显示</label>
+          <select id="display-mode">
+            <option value="linear">线性</option>
+            <option value="hdr">HDR</option>
+            <option value="depth">深度 · Log</option>
+            <option value="linear-depth">线性深度 · Log</option>
+            <option value="signed">有符号</option>
+            <option value="normal">解码法线</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <div class="control-label"><label for="exposure-range">曝光</label><output id="exposure-value">0 EV</output></div>
+          <input id="exposure-range" type="range" min="-16" max="16" step="0.25" value="0">
+        </div>
+        <div class="range-grid">
+          <label>黑点<input id="black-value" type="number" value="0" step="any"></label>
+          <label>白点<input id="white-value" type="number" value="1" step="any"></label>
+        </div>
+        <section class="pixel-panel" aria-label="像素读数">
+          <div class="pixel-heading"><span>PIXEL</span><button id="pixel-unpin" aria-label="解除像素固定" hidden>取消固定</button></div>
+          <output id="pixel-coordinates">—</output>
+          <div id="pixel-values"></div>
+          <div id="pixel-packed"></div>
+        </section>
+        <button id="reset-view" class="reset-button">重置视图 ↺</button>
+      </aside>
+    </div>
+  </div>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,1 @@
+{"id":"main-cloud-sdf","resource":"13349","eventId":4301,"format":"R16G16B16A16_FLOAT","flip":false,"arraySize":1,"planes":[{"mip":0,"layer":0,"w":384,"h":384,"d":1,"format":"R16G16B16A16_FLOAT","slices":[[{"x":0,"y":0,"w":384,"h":384,"url":"data/0bd17b3a235abde03be434a05113ec0b.txb"}]]}]}

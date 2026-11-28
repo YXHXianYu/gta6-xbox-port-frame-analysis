@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 820" font-family="Inter, 'Noto Sans SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 1L10 5L0 9z" fill="#525d59"/>
+    </marker>
+    <marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 1L10 5L0 9z" fill="#9c2f2f"/>
+    </marker>
+    <marker id="a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 1L10 5L0 9z" fill="#6c4fa0"/>
+    </marker>
+  </defs>
+  <rect width="1440" height="820" fill="#f7f7f3"/>
+  <rect x="20" y="20" width="1400" height="780" rx="14" fill="#ffffff" stroke="#e2e4de" stroke-width="1.5"/>
+
+  <text x="52" y="64" font-size="22" font-weight="700" fill="#1e2324">GTA 6 (RAGE 9) 混合全局光照（GI）与三管线镜面反射架构</text>
+  <text x="52" y="88" font-size="13" fill="#5d6763">对应主帧 exec#4343 (5.16 ms) + exec#4357 (水面反射 0.58 ms) + exec#4373 (透明反射) · 无 DXR，纯 Compute Shader 遍历 RDNA2 BVH</text>
+
+  <!-- Left Inputs -->
+  <rect x="52" y="124" width="210" height="636" rx="10" fill="#fafaf7" stroke="#d5dbd2" stroke-width="1.5"/>
+  <text x="70" y="152" font-size="13" font-weight="700" fill="#1e2324">公共输入数据</text>
+
+  <rect x="68" y="170" width="178" height="78" rx="7" fill="#fdf6e3" stroke="#b38a28"/>
+  <text x="80" y="192" font-size="12" font-weight="700" fill="#6b4e0d">G-Buffer + Depth</text>
+  <text x="80" y="210" font-size="10.5" fill="#5c4d2d">2560×1440 Albedo/N/F0</text>
+  <text x="80" y="226" font-size="10.5" fill="#5c4d2d">Hi-Z 1024×512 m10</text>
+  <text x="80" y="240" font-size="10.5" fill="#5c4d2d">1280×720 MinDepth</text>
+
+  <rect x="68" y="264" width="178" height="86" rx="7" fill="#edf4f2" stroke="#236b60"/>
+  <text x="80" y="286" font-size="12" font-weight="700" fill="#174941">天空与环境先验</text>
+  <text x="80" y="304" font-size="10.5" fill="#41524e">SkyRadianceCache 512²</text>
+  <text x="80" y="320" font-size="10.5" fill="#41524e">SkyParaboloid 128²</text>
+  <text x="80" y="336" font-size="10.5" fill="#41524e">3D AmbientMap 体积</text>
+
+  <rect x="68" y="366" width="178" height="114" rx="7" fill="#fff3f3" stroke="#b84242" stroke-dasharray="5 3"/>
+  <text x="80" y="388" font-size="12" font-weight="700" fill="#8f2424">RDNA2 BVH 加速结构</text>
+  <text x="80" y="406" font-size="10.5" fill="#6e3636">静态世界：脱水 BVH 节点</text>
+  <text x="80" y="422" font-size="10.5" fill="#6e3636">动态：52 个 XboxBvhBuilder</text>
+  <text x="80" y="438" font-size="10.5" fill="#6e3636">着色器 + bvh_skinning</text>
+  <text x="80" y="458" font-size="10.5" font-weight="700" fill="#9c2f2f">本次：BVH_BUILDER=0</text>
+  <text x="80" y="472" font-size="10" fill="#9c2f2f">(HWRT 光线均触发 Miss)</text>
+
+  <rect x="68" y="496" width="178" height="78" rx="7" fill="#edf4f2" stroke="#236b60"/>
+  <text x="80" y="518" font-size="12" font-weight="700" fill="#174941">前帧屏幕辐亮度缓存</text>
+  <text x="80" y="536" font-size="10.5" fill="#41524e">CacheScreenSpaceRadiance</text>
+  <text x="80" y="552" font-size="10.5" fill="#41524e">供 SSR 命中点直接采样</text>
+  <text x="80" y="566" font-size="10.5" fill="#41524e">与历史时序重投影</text>
+
+  <rect x="68" y="590" width="178" height="84" rx="7" fill="#fdf6e3" stroke="#b38a28"/>
+  <text x="80" y="612" font-size="12" font-weight="700" fill="#6b4e0d">水面与透明表面缓冲</text>
+  <text x="80" y="630" font-size="10.5" fill="#5c4d2d">PS_ResolveWaterSurface</text>
+  <text x="80" y="646" font-size="10.5" fill="#5c4d2d">r25286 水面法线/粗糙度</text>
+  <text x="80" y="662" font-size="10.5" fill="#5c4d2d">PS_AlphaPrepass 透明深度</text>
+
+  <!-- Track 1: Multi-Tier GI -->
+  <rect x="300" y="124" width="1088" height="296" rx="10" fill="#f9f7fd" stroke="#c9bce2" stroke-width="1.5"/>
+  <text x="322" y="152" font-size="14" font-weight="700" fill="#462e73">通道 A · 多层级漫反射全局光照 (IrradianceCache + Primary Probes + ScreenProbes + BentCones)</text>
+
+  <!-- Sub-boxes Track 1 -->
+  <rect x="322" y="172" width="236" height="106" rx="7" fill="#ffffff" stroke="#8d72bf" stroke-width="1.5"/>
+  <text x="336" y="194" font-size="12" font-weight="700" fill="#462e73">A1. 世界空间虚拟探针表</text>
+  <text x="336" y="213" font-size="10.5" fill="#4e465c">• Primary + IrradianceCache</text>
+  <text x="336" y="229" font-size="10.5" fill="#4e465c">• CS_VirtualTable_SortJobs</text>
+  <text x="336" y="245" font-size="10.5" fill="#4e465c">• GatherVBuffer → Shade (39k ops)</text>
+  <text x="336" y="261" font-size="10.5" fill="#4e465c">• IntegrateIrradianceSH 球谐积分</text>
+
+  <rect x="596" y="172" width="246" height="106" rx="7" fill="#ffffff" stroke="#8d72bf" stroke-width="1.5"/>
+  <text x="610" y="194" font-size="12" font-weight="700" fill="#462e73">A2. 屏幕空间探针 (ScreenProbes)</text>
+  <text x="610" y="213" font-size="10.5" fill="#4e465c">• CS_ScreenProbes_ActivateProbes</text>
+  <text x="610" y="229" font-size="10.5" fill="#4e465c">• RayBinning + BVH_Mixed_WithFar</text>
+  <text x="610" y="245" font-size="10.5" fill="#4e465c">• ShaderBinning 材质分桶求值</text>
+  <text x="610" y="261" font-size="10.5" fill="#9c2f2f">• 未命中 → CS_ScreenProbe_RayMiss</text>
+
+  <rect x="880" y="172" width="236" height="106" rx="7" fill="#ffffff" stroke="#8d72bf" stroke-width="1.5"/>
+  <text x="894" y="194" font-size="12" font-weight="700" fill="#462e73">A3. 空间/时序滤波与焦散</text>
+  <text x="894" y="213" font-size="10.5" fill="#4e465c">• RadianceSpatialFilter + Mips</text>
+  <text x="894" y="229" font-size="10.5" fill="#4e465c">• CS_FinalGather_0_1_1_0 / 1_1_1_0</text>
+  <text x="894" y="245" font-size="10.5" fill="#4e465c">• TemporalResolve_ReflectiveCaustics</text>
+  <text x="894" y="261" font-size="10.5" fill="#4e465c">• 输出 2560×1440 R11G11B10F GI</text>
+
+  <rect x="1152" y="172" width="214" height="226" rx="7" fill="#f3ecfc" stroke="#6c4fa0" stroke-width="1.8"/>
+  <text x="1166" y="198" font-size="12.5" font-weight="700" fill="#462e73">延迟着色消费端</text>
+  <text x="1166" y="220" font-size="11" fill="#4e465c">exec#4353</text>
+  <text x="1166" y="238" font-size="11" fill="#4e465c">VS_TiledLighting +</text>
+  <text x="1166" y="256" font-size="11" fill="#4e465c">160+ 特化 PBR PS</text>
+  <line x1="1166" y1="274" x2="1350" y2="274" stroke="#c9bce2"/>
+  <text x="1166" y="296" font-size="10.5" fill="#4e465c">+ ShadowMask (R16)</text>
+  <text x="1166" y="314" font-size="10.5" fill="#4e465c">+ Indirect GI (R11G11B10F)</text>
+  <text x="1166" y="332" font-size="10.5" fill="#4e465c">+ BentCones 方向遮蔽</text>
+  <text x="1166" y="350" font-size="10.5" fill="#4e465c">+ Specular Refl (R32U)</text>
+  <text x="1166" y="376" font-size="10.5" font-weight="700" fill="#6c4fa0">→ 合成主 HDR r13509</text>
+
+  <!-- BentCones + LightMixer row inside Track 1 -->
+  <rect x="322" y="300" width="380" height="98" rx="7" fill="#ffffff" stroke="#8d72bf"/>
+  <text x="336" y="322" font-size="12" font-weight="700" fill="#462e73">A4. LightMixer + 3D AmbientMap + Alpha Probes</text>
+  <text x="336" y="341" font-size="10.5" fill="#4e465c">• LightMixOutputCS_Scene_Lights/Emitters 融合局部光源与漫反射弹射</text>
+  <text x="336" y="357" font-size="10.5" fill="#4e465c">• CS_GatherAlphaVBuffer + CS_ShadeAlpha (32×16×64 透明体积探针)</text>
+  <text x="336" y="373" font-size="10.5" fill="#4e465c">• 独立于 ScreenProbes，为半透明植被、粒子与体积雾提供间接光</text>
+
+  <rect x="736" y="300" width="380" height="98" rx="7" fill="#ffffff" stroke="#8d72bf"/>
+  <text x="750" y="322" font-size="12" font-weight="700" fill="#462e73">A5. 屏幕空间弯曲锥体 (Bent Cones AO)</text>
+  <text x="750" y="341" font-size="10.5" fill="#4e465c">• CS_ScreenSpaceBentConesCheckerboard (棋盘格半速求解)</text>
+  <text x="750" y="357" font-size="10.5" fill="#4e465c">• 2× CS_ScreenSpaceBentCones_DisocclusionDilate 反遮挡扩张</text>
+  <text x="750" y="373" font-size="10.5" fill="#4e465c">• 输出 2560×1440 RGBA8 (弯折法线方向 + 可见锥角，抑制漏光)</text>
+
+  <!-- Arrows Track 1 -->
+  <line x1="558" y1="225" x2="592" y2="225" stroke="#6c4fa0" stroke-width="1.7" marker-end="url(#a3)"/>
+  <line x1="842" y1="225" x2="876" y2="225" stroke="#6c4fa0" stroke-width="1.7" marker-end="url(#a3)"/>
+  <line x1="1116" y1="225" x2="1148" y2="225" stroke="#6c4fa0" stroke-width="1.7" marker-end="url(#a3)"/>
+  <line x1="1116" y1="348" x2="1148" y2="348" stroke="#6c4fa0" stroke-width="1.7" marker-end="url(#a3)"/>
+
+  <!-- Track 2: 3-Pipeline Specular Reflections -->
+  <rect x="300" y="444" width="1088" height="316" rx="10" fill="#f3f9f7" stroke="#b5d1c9" stroke-width="1.5"/>
+  <text x="322" y="472" font-size="14" font-weight="700" fill="#174941">通道 B · 三套独立镜面反射管线 (Opaque 不透明 · Water 水面 · Alpha 半透明)</text>
+
+  <rect x="322" y="492" width="224" height="122" rx="7" fill="#ffffff" stroke="#236b60" stroke-width="1.5"/>
+  <text x="336" y="514" font-size="12" font-weight="700" fill="#174941">B1. Tile 分类 + SSR 预追踪</text>
+  <text x="336" y="533" font-size="10.5" fill="#41524e">• CS_Tiling_Generate_{Opaque,</text>
+  <text x="336" y="549" font-size="10.5" fill="#41524e">  Water, Alpha}</text>
+  <text x="336" y="565" font-size="10.5" fill="#41524e">• CS_RayPrePass_*_SSR</text>
+  <text x="336" y="581" font-size="10.5" fill="#41524e">  (6,972 DXIL ops · Hi-Z 步进)</text>
+  <text x="336" y="597" font-size="10.5" fill="#236b60">✓ 屏幕内命中直接取样前帧色</text>
+
+  <rect x="576" y="492" width="228" height="122" rx="7" fill="#ffffff" stroke="#236b60" stroke-width="1.5"/>
+  <text x="590" y="514" font-size="12" font-weight="700" fill="#174941">B2. 光线预算与方向分桶</text>
+  <text x="590" y="533" font-size="10.5" fill="#41524e">• CS_RayBudgeting_Accumulate</text>
+  <text x="590" y="549" font-size="10.5" fill="#41524e">• CS_RayBudgeting_Cull_RayBinning</text>
+  <text x="590" y="565" font-size="10.5" fill="#41524e">• 按射线方向重排 RayBins</text>
+  <text x="590" y="581" font-size="10.5" fill="#41524e">  大幅提升 Wave 内存相干性</text>
+  <text x="590" y="597" font-size="10.5" fill="#236b60">→ 仅对 SSR 脱靶像素发 HWRT</text>
+
+  <rect x="834" y="492" width="248" height="122" rx="7" fill="#ffffff" stroke="#b84242" stroke-width="1.5"/>
+  <text x="848" y="514" font-size="12" font-weight="700" fill="#8f2424">B3. BVH 求交 + 材质分桶着色</text>
+  <text x="848" y="533" font-size="10.5" fill="#4e465c">• CS_RaytraceVBuffer_Mixed_WithFar</text>
+  <text x="848" y="549" font-size="10.5" fill="#4e465c">  (24,408 DXIL ops · 32x1x1)</text>
+  <text x="848" y="565" font-size="10.5" fill="#4e465c">• CS_GenerateShaderBins_Tiled</text>
+  <text x="848" y="581" font-size="10.5" fill="#4e465c">• CS_DeferredFallbacks*_SkyProbe</text>
+  <text x="848" y="597" font-size="10.5" fill="#9c2f2f">• CS_RayMiss → 回退天空探针</text>
+
+  <rect x="1112" y="492" width="254" height="122" rx="7" fill="#ffffff" stroke="#236b60" stroke-width="1.5"/>
+  <text x="1126" y="514" font-size="12" font-weight="700" fill="#174941">B4. sr_denoising 时空降噪链</text>
+  <text x="1126" y="533" font-size="10.5" fill="#41524e">• CS_ResolveScreenSpace 合并命中</text>
+  <text x="1126" y="549" font-size="10.5" fill="#41524e">• CS_SpatialFilter(_Std) 空间滤波</text>
+  <text x="1126" y="565" font-size="10.5" fill="#41524e">• CS_TemporalResolve2_{Opaque,Water}</text>
+  <text x="1126" y="581" font-size="10.5" fill="#41524e">• CS_BilateralBlur + CS_UpdateHistory</text>
+  <text x="1126" y="597" font-size="10.5" fill="#236b60">→ Opaque 进 PBR / Water 进水面合成</text>
+
+  <!-- Callout Box at bottom of Track 2 -->
+  <rect x="322" y="636" width="1044" height="104" rx="8" fill="#ffffff" stroke="#d1dfd9"/>
+  <text x="340" y="660" font-size="12.5" font-weight="700" fill="#1e2324">为什么本截帧中“船体与角色局部仍有镜面反射，而水体与阴暗背光面偏暗”？</text>
+  <text x="340" y="683" font-size="11.5" fill="#485450">1. <tspan font-weight="700">屏幕空间命中路径（SSR）完全正常工作</tspan>：CS_RayPrePass_Opaque_SSR 与 CS_RayPrePass_Water_SSR 直接步进 Hi-Z 深度并从前帧辐亮度缓存取色，无需 BVH。</text>
+  <text x="340" y="704" font-size="11.5" fill="#485450">2. <tspan font-weight="700">硬件光追回退路径（HWRT）因 VICTORY_BVH_BUILDER=0 全部脱靶</tspan>：SSR 无法覆盖的屏外反射与 ScreenProbes 漫反射二次弹射直接进入 CS_RayMiss 与 SkyProbe，</text>
+  <text x="340" y="723" font-size="11.5" fill="#485450">   同时本次关闭了兼容层假环境光估算，因此背光阴影区域仅保留天空天光与 BentCones 遮蔽，客观暴露出实机中 RTGI 承担的关键暗部补光职责。</text>
+
+  <!-- Arrows Track 2 -->
+  <line x1="546" y1="553" x2="572" y2="553" stroke="#525d59" stroke-width="1.7" marker-end="url(#a1)"/>
+  <line x1="804" y1="553" x2="830" y2="553" stroke="#525d59" stroke-width="1.7" marker-end="url(#a1)"/>
+  <line x1="1082" y1="553" x2="1108" y2="553" stroke="#525d59" stroke-width="1.7" marker-end="url(#a1)"/>
+
+  <!-- Input connectors -->
+  <line x1="262" y1="210" x2="296" y2="210" stroke="#525d59" stroke-width="1.6" marker-end="url(#a1)"/>
+  <line x1="262" y1="420" x2="296" y2="420" stroke="#9c2f2f" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#a2)"/>
+  <line x1="262" y1="540" x2="296" y2="540" stroke="#525d59" stroke-width="1.6" marker-end="url(#a1)"/>
+</svg>

@@ -1,0 +1,1 @@
+{"id":"main-hiz-mip0","resource":"12049","eventId":4310,"format":"R32_FLOAT","flip":false,"arraySize":1,"planes":[{"mip":0,"layer":0,"w":1024,"h":512,"d":1,"format":"R32_FLOAT","slices":[[{"x":0,"y":0,"w":512,"h":512,"url":"data/6c9adcab3df24c0d883339c2949288f2.txb"},{"x":512,"y":0,"w":512,"h":512,"url":"data/98764afa8cd1745c4869b452f393a1af.txb"}]]}]}

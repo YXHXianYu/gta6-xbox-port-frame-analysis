@@ -1,0 +1,278 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1080" font-family="Inter, 'Noto Sans SC', system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 1L10 5L0 9z" fill="#54605c"/>
+    </marker>
+    <marker id="arr-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 1L10 5L0 9z" fill="#b38a28"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 1L10 5L0 9z" fill="#236b60"/>
+    </marker>
+    <filter id="shadow" x="-3%" y="-3%" width="106%" height="108%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#1c2220" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="1080" fill="#f7f7f3"/>
+  <rect x="24" y="24" width="1552" height="1032" rx="14" fill="#ffffff" stroke="#e2e4de" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="56" y="72" font-size="24" font-weight="700" fill="#1e2324">GTA 6 (RAGE 9 · Xbox Series X) 整帧渲染管线与核心资源流向</text>
+  <text x="56" y="98" font-size="13.5" fill="#5e6865">主帧 00_46_59 (Frame 16292) · 2560×1440 内部渲染 → 3840×2160 原版 TAA2 5-tap Catmull-Rom 升采样 · 6,002 原生 SM 6.6 调用 · 22.84 ms (RTX 5080 + VIctory)</text>
+
+  <!-- Legend -->
+  <g transform="translate(1090, 56)" font-size="12" fill="#444e4b">
+    <rect x="0" y="0" width="14" height="14" rx="3" fill="#edf4f2" stroke="#236b60" stroke-width="1.5"/>
+    <text x="20" y="11">Compute 计算阶段</text>
+    <rect x="135" y="0" width="14" height="14" rx="3" fill="#fdf6e3" stroke="#b38a28" stroke-width="1.5"/>
+    <text x="155" y="11">Mesh / Raster 图形阶段</text>
+    <rect x="300" y="0" width="14" height="14" rx="3" fill="#f4effa" stroke="#6c4fa0" stroke-width="1.5"/>
+    <text x="320" y="11">混合光追 / 延迟着色</text>
+  </g>
+
+  <!-- Row 1: Pre-Frame & Geometry -->
+  <text x="56" y="142" font-size="12" font-weight="700" letter-spacing="1.4" fill="#7a8480">PHASE 01–06 · 帧首模拟、大气预处理与主几何 (PRE-SIM &amp; G-BUFFER)</text>
+
+  <g filter="url(#shadow)">
+    <rect x="56" y="156" width="218" height="122" rx="8" fill="#edf4f2" stroke="#236b60" stroke-width="1.5"/>
+    <text x="70" y="180" font-size="13" font-weight="700" fill="#174941">01. Z-Prepass + Hi-Z</text>
+    <text x="70" y="199" font-size="11.5" fill="#3a4a46">exec#4281 · 0.48 ms · 439 calls</text>
+    <text x="70" y="218" font-size="11" fill="#52605c">• 蒙皮 ped_skinning_cs (69x)</text>
+    <text x="70" y="234" font-size="11" fill="#52605c">• MS_VS_Transform_PositionOnly</text>
+    <text x="70" y="250" font-size="11" fill="#52605c">• Reversed-Z D32S8 + 1024×512 Hi-Z</text>
+    <text x="70" y="266" font-size="10.5" fill="#236b60">→ InstanceCulling + MeshletCull</text>
+
+    <rect x="306" y="156" width="228" height="122" rx="8" fill="#edf4f2" stroke="#236b60" stroke-width="1.5"/>
+    <text x="320" y="180" font-size="13" font-weight="700" fill="#174941">02. 双层海洋模拟</text>
+    <text x="320" y="199" font-size="11.5" fill="#3a4a46">exec#4283/4295/4327 · 0.81 ms</text>
+    <text x="320" y="218" font-size="11" fill="#52605c">• OceanWaveSim FFT 256² (X/Y)</text>
+    <text x="320" y="234" font-size="11" fill="#52605c">• ShallowWaterSim PDE + 浮力回读</text>
+    <text x="320" y="250" font-size="11" fill="#52605c">• 尾流扰动器 + 动态泡沫掩码</text>
+    <text x="320" y="266" font-size="10.5" fill="#236b60">→ 供水体微几何与水下折射</text>
+
+    <rect x="566" y="156" width="236" height="122" rx="8" fill="#edf4f2" stroke="#236b60" stroke-width="1.5"/>
+    <text x="580" y="180" font-size="13" font-weight="700" fill="#174941">03. 大气/云图/角色计算图</text>
+    <text x="580" y="199" font-size="11.5" fill="#3a4a46">exec#4301/4305/4309 · 1.01 ms</text>
+    <text x="580" y="218" font-size="11" fill="#52605c">• sky_scattering LUT (256×64)</text>
+    <text x="580" y="234" font-size="11" fill="#52605c">• CloudMap / Paraboloid / SkyRad</text>
+    <text x="580" y="250" font-size="11" fill="#52605c">• compute_graph_ops 350+ 矩阵算子</text>
+    <text x="580" y="266" font-size="10.5" fill="#236b60">• smh 发丝物理模拟 (89 Dispatch)</text>
+
+    <rect x="834" y="156" width="248" height="122" rx="8" fill="#fdf6e3" stroke="#b38a28" stroke-width="1.5"/>
+    <text x="848" y="180" font-size="13" font-weight="700" fill="#6b4e0d">04. 主 G-Buffer (Mesh Shader)</text>
+    <text x="848" y="199" font-size="11.5" fill="#574623">exec#4311 · 4.03 ms · 2,068 calls</text>
+    <text x="848" y="218" font-size="11" fill="#5c4d2d">• 4×RGBA8 MRT + RG16F MotionVec</text>
+    <text x="848" y="234" font-size="11" fill="#5c4d2d">• MS_VS_TransformD (128V/128P)</text>
+    <text x="848" y="250" font-size="11" fill="#5c4d2d">• 八面体远景风树 + 地形 VT / 曲面细分</text>
+    <text x="848" y="266" font-size="10.5" fill="#9a721a">→ 含水下海床几何与电缆 Meshlet</text>
+
+    <rect x="1114" y="156" width="212" height="122" rx="8" fill="#fdf6e3" stroke="#b38a28" stroke-width="1.5"/>
+    <text x="1128" y="180" font-size="13" font-weight="700" fill="#6b4e0d">05. 发丝/贴花 V-Buffer</text>
+    <text x="1128" y="199" font-size="11.5" fill="#574623">exec#4315 · 0.35 ms · 80 calls</text>
+    <text x="1128" y="218" font-size="11" fill="#5c4d2d">• PS_HairStrandVBuffer (R32G32U)</text>
+    <text x="1128" y="234" font-size="11" fill="#5c4d2d">• CS_ResolveToGBufferTiled_0..7</text>
+    <text x="1128" y="250" font-size="11" fill="#5c4d2d">• vfx_proj_decal_vbuffer 投射贴花</text>
+    <text x="1128" y="266" font-size="10.5" fill="#9a721a">• PS_VelocityFill 补全运动矢量</text>
+
+    <rect x="1356" y="156" width="188" height="122" rx="8" fill="#fdf6e3" stroke="#b38a28" stroke-width="1.5"/>
+    <text x="1370" y="180" font-size="13" font-weight="700" fill="#6b4e0d">06. CSM 阴影图集</text>
+    <text x="1370" y="199" font-size="11.5" fill="#574623">exec#4334 · 0.85 ms · 955 calls</text>
+    <text x="1370" y="218" font-size="11" fill="#5c4d2d">• 实机玩法：4×1024² D16</text>
+    <text x="1370" y="234" font-size="11" fill="#5c4d2d">• 过场动画：动态升格 4×2048²</text>
+    <text x="1370" y="250" font-size="11" fill="#5c4d2d">  + 2048² 角色局部阴影</text>
+    <text x="1370" y="266" font-size="10.5" fill="#9a721a">• Meshlet + PN-Tri + 发丝阴影</text>
+  </g>
+
+  <!-- Row 1 Arrows -->
+  <line x1="274" y1="217" x2="302" y2="217" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="534" y1="217" x2="562" y2="217" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="802" y1="217" x2="830" y2="217" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="1082" y1="217" x2="1110" y2="217" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="1326" y1="217" x2="1352" y2="217" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Connector Row 1 -> Row 2 -->
+  <path d="M1450 278 V318 H175 V348" fill="none" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Row 2: Weathering, Hybrid GI/RT, Deferred PBR, Water -->
+  <text x="56" y="338" font-size="12" font-weight="700" letter-spacing="1.4" fill="#7a8480">PHASE 07–12 · 水面微几何、Tile 风化、混合 GI / 反射与延迟着色 (LIGHTING &amp; WATER)</text>
+
+  <g filter="url(#shadow)">
+    <rect x="56" y="352" width="234" height="142" rx="8" fill="#edf4f2" stroke="#236b60" stroke-width="1.5"/>
+    <text x="70" y="376" font-size="13" font-weight="700" fill="#174941">07. 水体微几何与 Tile 风化</text>
+    <text x="70" y="395" font-size="11.5" fill="#3a4a46">exec#4340/4341 · 0.55 ms · 102 calls</text>
+    <text x="70" y="414" font-size="11" fill="#52605c">• water_micro_geom_renderer</text>
+    <text x="70" y="430" font-size="11" fill="#52605c">  输出 2560×1440 水面 R32 深度</text>
+    <text x="70" y="446" font-size="11" fill="#52605c">• water_underwater_mask (48.7%)</text>
+    <text x="70" y="462" font-size="11" fill="#52605c">• 64 变体 PS_TiledWeathering_*</text>
+    <text x="70" y="478" font-size="10.5" fill="#236b60">→ 原位润湿/水下压暗 G-Buffer</text>
+
+    <rect x="322" y="352" width="290" height="142" rx="8" fill="#f4effa" stroke="#6c4fa0" stroke-width="1.8"/>
+    <text x="336" y="376" font-size="13" font-weight="700" fill="#462e73">08. 阴影掩码 + 混合 GI + 镜面反射</text>
+    <text x="336" y="395" font-size="11.5" fill="#4e3d6b">exec#4343 · 5.16 ms (全帧最重) · 213 Native</text>
+    <text x="336" y="414" font-size="11" fill="#4e465c">• ShadowMask: Tiled CSM + RT Distant</text>
+    <text x="336" y="430" font-size="11" fill="#4e465c">• GI: IrradianceCache + Primary + ScreenProbes</text>
+    <text x="336" y="446" font-size="11" fill="#4e465c">• 反射: SSR PrePass → RayBudget → BVH Binning</text>
+    <text x="336" y="462" font-size="11" fill="#4e465c">• BentCones 遮蔽 + sr_denoising 时空降噪</text>
+    <text x="336" y="478" font-size="10.5" fill="#9c2f2f">⚠ 无 BVH 时 RT 光线全部走 RayMiss 回退</text>
+
+    <rect x="644" y="352" width="268" height="142" rx="8" fill="#f4effa" stroke="#6c4fa0" stroke-width="1.5"/>
+    <text x="658" y="376" font-size="13" font-weight="700" fill="#462e73">09. Tile 延迟 PBR + 皮肤 SSS</text>
+    <text x="658" y="395" font-size="11.5" fill="#4e3d6b">exec#4353 · 0.86 ms · 322 calls</text>
+    <text x="658" y="414" font-size="11" fill="#4e465c">• 160+ 特化 TL_PS_PBR_MATERIAL_*</text>
+    <text x="658" y="430" font-size="11" fill="#4e465c">  (Standard/Clearcoat/Hair/Skin/Eye/Glints</text>
+    <text x="658" y="446" font-size="11" fill="#4e465c">   × Wetness / Underwater / NoDir)</text>
+    <text x="658" y="462" font-size="11" fill="#4e465c">• 1280×720 半分辨率 SSS 预滤波 + Resolve</text>
+    <text x="658" y="478" font-size="10.5" fill="#6c4fa0">→ 写入主 HDR (2560×1440 RGBA16F)</text>
+
+    <rect x="944" y="352" width="276" height="142" rx="8" fill="#edf4f2" stroke="#236b60" stroke-width="1.5"/>
+    <text x="958" y="376" font-size="13" font-weight="700" fill="#174941">10. 水面反射 + 水下体积透射</text>
+    <text x="958" y="395" font-size="11.5" fill="#3a4a46">exec#4355/4357/4366/4371 · 1.83 ms</text>
+    <text x="958" y="414" font-size="11" fill="#52605c">• PS_ResolveWaterSurface (法线/波浪)</text>
+    <text x="958" y="430" font-size="11" fill="#52605c">• 独立水体 SSR + BVH + TemporalResolve2</text>
+    <text x="958" y="446" font-size="11" fill="#52605c">• CS_TransmissionVolumetrics_Tiled</text>
+    <text x="958" y="462" font-size="11" fill="#52605c">  水下折射吸收与局部光体积散射</text>
+    <text x="958" y="478" font-size="10.5" fill="#236b60">→ PS_ResolveDeferred_0..3 合成进 HDR</text>
+
+    <rect x="1252" y="352" width="292" height="142" rx="8" fill="#fdf6e3" stroke="#b38a28" stroke-width="1.5"/>
+    <text x="1266" y="376" font-size="13" font-weight="700" fill="#6b4e0d">11. 体积云 + 前向透明 + 折射玻璃</text>
+    <text x="1266" y="395" font-size="11.5" fill="#574623">exec#4373/4375 · 3.32 ms · 253 calls</text>
+    <text x="1266" y="414" font-size="11" fill="#5c4d2d">• 60×34×512 精度体积 + 距离场加速</text>
+    <text x="1266" y="430" font-size="11" fill="#5c4d2d">• 32 类分桶 CS_Gather_Classified_0..31</text>
+    <text x="1266" y="446" font-size="11" fill="#5c4d2d">• 480×270 云着色 + 960×540 透射率</text>
+    <text x="1266" y="462" font-size="11" fill="#5c4d2d">• 独立 Alpha SSR/RT + PS_AlphaTransmission</text>
+    <text x="1266" y="478" font-size="10.5" fill="#9a721a">• WindNew 64×64×32 3D 流体风场同步</text>
+  </g>
+
+  <!-- Row 2 Arrows -->
+  <line x1="290" y1="423" x2="318" y2="423" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="612" y1="423" x2="640" y2="423" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="912" y1="423" x2="940" y2="423" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="1220" y1="423" x2="1248" y2="423" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Connector Row 2 -> Row 3 -->
+  <path d="M1398 494 V534 H195 V564" fill="none" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Row 3: Post-Processing, Upscaling & 4K Presentation -->
+  <text x="56" y="554" font-size="12" font-weight="700" letter-spacing="1.4" fill="#7a8480">PHASE 12–16 · 时序抗锯齿、光学后处理、空间升采样与 4K 呈现 (POSTFX &amp; PRESENT)</text>
+
+  <g filter="url(#shadow)">
+    <rect x="56" y="568" width="278" height="142" rx="8" fill="#edf4f2" stroke="#236b60" stroke-width="1.5"/>
+    <text x="70" y="592" font-size="13" font-weight="700" fill="#174941">12. TAA2 + 景深 + 热浪 + 发丝滤波</text>
+    <text x="70" y="611" font-size="11.5" fill="#3a4a46">exec#4376 · 1.12 ms · 41 calls</text>
+    <text x="70" y="630" font-size="11" fill="#52605c">• postfx_aces 64³ LUT 烘焙</text>
+    <text x="70" y="646" font-size="11" fill="#52605c">• Autofocus + Tile 化 DepthOfField</text>
+    <text x="70" y="662" font-size="11" fill="#52605c">• 320×180 PS_HeatHaze 热浪扰动</text>
+    <text x="70" y="678" font-size="11" fill="#52605c">• CS_TAA2_Resolve (2560×1440 HDR)</text>
+    <text x="70" y="694" font-size="10.5" fill="#236b60">• hair_resolve Tile 发丝柔化拷贝</text>
+
+    <rect x="366" y="568" width="278" height="142" rx="8" fill="#edf4f2" stroke="#236b60" stroke-width="1.5"/>
+    <text x="380" y="592" font-size="13" font-weight="700" fill="#174941">13. 运动模糊 + 曝光 + Bloom + 炫光</text>
+    <text x="380" y="611" font-size="11.5" fill="#3a4a46">exec#4381 (前段) · 约 0.55 ms</text>
+    <text x="380" y="630" font-size="11" fill="#52605c">• MotionBlur (VBD 邻域速度扩张)</text>
+    <text x="380" y="646" font-size="11" fill="#52605c">• 深度加权直方图自动曝光 (1×1)</text>
+    <text x="380" y="662" font-size="11" fill="#52605c">• Bloom: Karis+光学掩码+TAA历史</text>
+    <text x="380" y="678" font-size="11" fill="#52605c">  (1280×720 → 10×5 → 1280×720)</text>
+    <text x="380" y="694" font-size="10.5" fill="#236b60">• lens_flares Mip 扫描 + 640×360 鬼影</text>
+
+    <rect x="676" y="568" width="268" height="142" rx="8" fill="#fdf6e3" stroke="#b38a28" stroke-width="1.5"/>
+    <text x="690" y="592" font-size="13" font-weight="700" fill="#6b4e0d">14. 色调映射与局部双边网格</text>
+    <text x="690" y="611" font-size="11.5" fill="#574623">exec#4381 (中段) · 约 0.25 ms</text>
+    <text x="690" y="630" font-size="11" fill="#5c4d2d">• 40×23×32 BilateralGrid 局部对比</text>
+    <text x="690" y="646" font-size="11" fill="#5c4d2d">• 33×33×33 3D Color Grading LUT</text>
+    <text x="690" y="662" font-size="11" fill="#5c4d2d">• PS_CompositeNMB 合成输出</text>
+    <text x="690" y="678" font-size="11" fill="#5c4d2d">  2560×1440 R10G10B10A2_UNORM</text>
+    <text x="690" y="694" font-size="10.5" fill="#9a721a">• 5 级高斯金字塔局部锐化/合成</text>
+
+    <rect x="976" y="568" width="274" height="142" rx="8" fill="#fdf6e3" stroke="#b38a28" stroke-width="1.5"/>
+    <text x="990" y="592" font-size="13" font-weight="700" fill="#6b4e0d">15. 空间升采样 (1440p → 4K)</text>
+    <text x="990" y="611" font-size="11.5" fill="#574623">PS_TAA2_SpatialUpscaleWithDithering</text>
+    <text x="990" y="630" font-size="11" fill="#5c4d2d">• DXIL 实证：5-tap Catmull-Rom</text>
+    <text x="990" y="646" font-size="11" fill="#5c4d2d">  双三次空间升采样 (1.5×/轴)</text>
+    <text x="990" y="662" font-size="11" fill="#5c4d2d">• 64×64×32 时序蓝噪声抖动</text>
+    <text x="990" y="678" font-size="11" fill="#5c4d2d">  消除 8/10-bit 色彩带状伪影</text>
+    <text x="990" y="694" font-size="10.5" fill="#9a721a">→ 输出 3840×2160 场景底图</text>
+
+    <rect x="1282" y="568" width="262" height="142" rx="8" fill="#fdf6e3" stroke="#b38a28" stroke-width="1.5"/>
+    <text x="1296" y="592" font-size="13" font-weight="700" fill="#6b4e0d">16. 3D 小地图 + 4K HUD + Present</text>
+    <text x="1296" y="611" font-size="11.5" fill="#574623">exec#4381 (尾段) · 约 0.36 ms</text>
+    <text x="1296" y="630" font-size="11" fill="#5c4d2d">• 994×624 Mesh Shader 矢量小地图</text>
+    <text x="1296" y="646" font-size="11" fill="#5c4d2d">• 3840×2160 原生 4K 字幕与 UI 层</text>
+    <text x="1296" y="662" font-size="11" fill="#5c4d2d">• 预乘 Alpha 最终合成</text>
+    <text x="1296" y="678" font-size="11" fill="#5c4d2d">  (VS_Transform | PS:default_ps_tex)</text>
+    <text x="1296" y="694" font-size="10.5" fill="#9a721a">→ IDXGISwapChain::Present</text>
+  </g>
+
+  <!-- Row 3 Arrows -->
+  <line x1="334" y1="639" x2="362" y2="639" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="644" y1="639" x2="672" y2="639" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="944" y1="639" x2="972" y2="639" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+  <line x1="1250" y1="639" x2="1278" y2="639" stroke="#54605c" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Bottom Persistent Shared Resource Bus -->
+  <rect x="56" y="754" width="1488" height="270" rx="10" fill="#fafaf7" stroke="#d9ddd5" stroke-width="1.5"/>
+  <text x="80" y="784" font-size="13" font-weight="700" fill="#1e2324">跨阶段共享核心渲染目标与硬件 GPU 耗时占比（主帧 00_46_59 · RTX 5080 + VIctory 兼容层实测，非原生 Xbox 性能）</text>
+
+  <!-- GPU Time Bar Chart (scaled to 1420px = 22.84 ms) -->
+  <g transform="translate(80, 804)">
+    <!-- Background track -->
+    <rect x="0" y="0" width="1440" height="36" rx="6" fill="#eceee9"/>
+    <!-- Segments: 22.84ms total -> 1ms ≈ 63px -->
+    <!-- GI/RT/Shadow 5.16ms = 325px -->
+    <rect x="0" y="0" width="325" height="36" rx="4" fill="#6c4fa0"/>
+    <text x="162" y="22" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">GI / 反射 / 阴影 5.16 ms (22.6%)</text>
+    <!-- G-Buffer 4.03ms = 254px -->
+    <rect x="327" y="0" width="254" height="36" rx="2" fill="#b38a28"/>
+    <text x="454" y="22" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">G-Buffer 4.03 ms (17.6%)</text>
+    <!-- Clouds+Alpha 3.32ms = 209px -->
+    <rect x="583" y="0" width="209" height="36" rx="2" fill="#d19d32"/>
+    <text x="687" y="22" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">体积云/透明 3.32 ms</text>
+    <!-- Water total (Sim 0.81 + WMG 0.34 + Resolve/Refl/Trans/Comp 1.83 = 2.98ms) = 188px -->
+    <rect x="794" y="0" width="188" height="36" rx="2" fill="#236b60"/>
+    <text x="888" y="22" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">水体全链 2.98 ms</text>
+    <!-- PostFX + TAA2 + Upscale + HUD (1.12 + 1.16 = 2.28ms) = 144px -->
+    <rect x="984" y="0" width="144" height="36" rx="2" fill="#3b8277"/>
+    <text x="1056" y="22" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">TAA2/后处理 2.28 ms</text>
+    <!-- Deferred PBR + SSS 0.86ms + CSM 0.85ms = 1.71ms = 108px -->
+    <rect x="1130" y="0" width="108" height="36" rx="2" fill="#5e7d76"/>
+    <text x="1184" y="22" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">光照+CSM 1.71</text>
+    <!-- Rest (Prepass/Cull/Sky/Hair/Weather/Particles/Compat = 3.36ms) = 200px -->
+    <rect x="1240" y="0" width="200" height="36" rx="4" fill="#929c97"/>
+    <text x="1340" y="22" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">预深度/裁剪/发丝/其余 3.36 ms</text>
+  </g>
+
+  <!-- Key Persistent Resources Grid -->
+  <g transform="translate(80, 862)" font-size="11.5" fill="#2e3634">
+    <rect x="0" y="0" width="342" height="140" rx="7" fill="#ffffff" stroke="#dde1d9"/>
+    <text x="14" y="24" font-weight="700" fill="#1e2324">几何与深度主干 (2560×1440)</text>
+    <text x="14" y="46" fill="#4f5956">• r11096: D32_FLOAT_S8X24 (Reversed-Z)</text>
+    <text x="14" y="66" fill="#4f5956">• r12083: 1024×512 m10 R32F Hi-Z 金字塔</text>
+    <text x="14" y="86" fill="#4f5956">• r12063..r11095: 4× RGBA8 G-Buffer</text>
+    <text x="14" y="106" fill="#4f5956">• r12054: RG16F Motion Vectors</text>
+    <text x="14" y="126" fill="#236b60">生命周期：Phase 01 写入 → 贯穿至 Phase 13</text>
+
+    <rect x="366" y="0" width="342" height="140" rx="7" fill="#ffffff" stroke="#dde1d9"/>
+    <text x="380" y="24" font-weight="700" fill="#1e2324">阴影与间接光照缓冲</text>
+    <text x="380" y="46" fill="#4f5956">• r14582: 1024×4096 D16 (4×1K CSM)</text>
+    <text x="380" y="66" fill="#4f5956">• r13484: 2560×1440 R16 ShadowMask</text>
+    <text x="380" y="86" fill="#4f5956">• r13500/501/518: R11G11B10F ScreenProbes</text>
+    <text x="380" y="106" fill="#4f5956">• r4381/r4416: R32U 打包镜面反射历史</text>
+    <text x="380" y="126" fill="#6c4fa0">注：非覆盖天空像素复用瞬态 Placed Heap 内存</text>
+
+    <rect x="732" y="0" width="342" height="140" rx="7" fill="#ffffff" stroke="#dde1d9"/>
+    <text x="746" y="24" font-weight="700" fill="#1e2324">水体与体积云中间资源</text>
+    <text x="746" y="46" fill="#4f5956">• r13595: 2560×1440 R32 水面深度</text>
+    <text x="746" y="66" fill="#4f5956">• r25267: 2560×1440 R8 水下掩码</text>
+    <text x="746" y="86" fill="#4f5956">• r25309: 1280×720 R11G11B10F 水下体积</text>
+    <text x="746" y="106" fill="#4f5956">• r13307: 60×34×512 R16F 云精度体积</text>
+    <text x="746" y="126" fill="#236b60">• r13649: 480×270 RGBA16F 体积云着色</text>
+
+    <rect x="1098" y="0" width="342" height="140" rx="7" fill="#ffffff" stroke="#dde1d9"/>
+    <text x="1112" y="24" font-weight="700" fill="#1e2324">主 HDR → LDR → 4K 输出链</text>
+    <text x="1112" y="46" fill="#4f5956">• r13509: 2560×1440 RGBA16F 主场景 HDR</text>
+    <text x="1112" y="66" fill="#4f5956">• r13607/18: TAA2 时序历史双缓冲</text>
+    <text x="1112" y="86" fill="#4f5956">• LDR 1440p: R10G10B10A2_UNORM</text>
+    <text x="1112" y="106" fill="#4f5956">• 994×624 小地图 + 3840×2160 4K HUD</text>
+    <text x="1112" y="126" fill="#9a721a">兼容层开销：855 SM 5.1 调用（已剥离标注）</text>
+  </g>
+</svg>

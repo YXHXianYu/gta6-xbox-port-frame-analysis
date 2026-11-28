@@ -1,0 +1,1 @@
+{"id":"main-ocean-fft","resource":"25152","eventId":4327,"format":"R16G16B16A16_FLOAT","flip":false,"arraySize":1,"planes":[{"mip":0,"layer":0,"w":256,"h":256,"d":1,"format":"R16G16B16A16_FLOAT","slices":[[{"x":0,"y":0,"w":256,"h":256,"url":"data/e3520865ff6749f53a311ff6baed8af2.txb"}]]}]}

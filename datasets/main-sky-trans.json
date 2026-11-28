@@ -1,0 +1,1 @@
+{"id":"main-sky-trans","resource":"13236","eventId":4301,"format":"R10G10B10A2_UNORM","flip":false,"arraySize":1,"planes":[{"mip":0,"layer":0,"w":256,"h":64,"d":1,"format":"R10G10B10A2_UNORM","slices":[[{"x":0,"y":0,"w":256,"h":64,"url":"data/ad06f818f6a9e8aefdd6f9522e14163b.txb"}]]}]}
